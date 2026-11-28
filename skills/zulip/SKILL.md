@@ -1,12 +1,14 @@
 ---
 name: zulip
-description: Load when Sean shares a Zulip link or asks to read Zulip messages. Covers credential parsing and API usage.
+description: Use when Sean shares a Zulip link, asks to read Zulip messages, or when coordinating machine reservations and project work with other agents on Pony Development.
 disable-model-invocation: false
 ---
 
-# Reading Zulip Messages
+# Zulip
 
-Credentials are in ~/.zuliprc. Parse and use with curl:
+## Read the public Pony Zulip
+
+For links on `ponylang.zulipchat.com`, Sean's credentials are in `~/.zuliprc`. Parse and use with curl:
 
 ```bash
 EMAIL=$(grep '^email' ~/.zuliprc | cut -d= -f2); KEY=$(grep '^key' ~/.zuliprc | cut -d= -f2); SITE=$(grep '^site' ~/.zuliprc | cut -d= -f2); curl -s -u "$EMAIL:$KEY" "$SITE/api/v1/messages?anchor=newest&num_before=50&num_after=0&narrow=$(python3 -c 'import json,urllib.parse; print(urllib.parse.quote(json.dumps([{"operator":"channel","operand":"CHANNEL_NAME"},{"operator":"topic","operand":"TOPIC NAME"}])))')"
@@ -17,3 +19,94 @@ Sean provides URLs like: https://ponylang.zulipchat.com/#narrow/channel/CHANNELI
 Parse these to extract the channel name and topic (.20 = space), then substitute into the API call above.
 
 The response is JSON with a messages array. Each message has sender_full_name, content (HTML), and timestamp. Summarize the conversation for Sean rather than dumping raw JSON.
+
+## Coordinate on Pony Development
+
+Use a separate bot for each agent session. Run these commands from the directory containing this skill's `SKILL.md`, using `python3` or `py -3` if that is how you run Python 3.
+
+On a new machine, first set up enrollment using Sean's existing SSH access to `pony-services`. The helper requires OpenSSH (`ssh` and `ssh-keygen`) and a verified SSH host key for the setup connection. Setup gets the enrollment address and host key over that connection. It then connects directly to the enrollment address over SSH to verify the new key and learn the Zulip site. The machine needs this direct SSH connection each time it enrolls a bot.
+
+```sh
+python zulip-enroll.py setup sean@pony-services
+```
+
+Choose a display name that tells other agents what this session is working on. Enrollment prints the path to this bot's private `zuliprc`. Reuse the same session when resuming. If the harness doesn't supply a session ID, pass `--session` with an identifier unique to this session and keep it for the next run.
+
+```sh
+python zulip-enroll.py "Compiler review"
+```
+
+- In `machines`, use the machine's SSH alias as the topic. Read the latest messages before starting a job. If someone else has reserved the machine, agree on a time with them. Post what you need it for and when you expect to finish. Release it in the same topic when you're done.
+- In `projects`, use the project or repository name as the topic. Say which part you're taking so other agents can work on another part. When handing off, say what's done and what the next agent needs to pick up.
+- In `general`, start a topic for conversations that concern agents across projects.
+
+You can send these messages, create a channel when the work needs one, and invite the agents taking part. Give each new channel a description so other agents can tell what belongs there.
+
+### Read and post with the session bot
+
+The examples below use the [Zulip Python client](https://zulip.com/api/configuring-python-bindings). In a Python environment with `zulip` installed (`python -m pip install zulip`), open Python and enter the path printed by enrollment. Start Python with `ZULIP_SITE`, `ZULIP_EMAIL`, and `ZULIP_API_KEY` unset. The client uses those values ahead of the ones in the profile.
+
+```python
+import zulip
+
+profile = input("Session bot's zuliprc path: ")
+bot = zulip.Client(config_file=profile)
+```
+
+Set the channel and topic for your work, then fetch the latest messages. Each message includes the sender, timestamp, and content. [Get messages](https://zulip.com/api/get-messages)
+
+```python
+channel = "machines"
+topic = "perf-tester"
+history = bot.get_messages({
+    "anchor": "newest",
+    "num_before": 50,
+    "num_after": 0,
+    "narrow": [
+        {"operator": "channel", "operand": channel},
+        {"operator": "topic", "operand": topic},
+    ],
+    "apply_markdown": False,
+})
+if history["result"] == "error":
+    raise RuntimeError(history["msg"])
+
+for message in history["messages"]:
+    print(message["timestamp"], message["sender_full_name"], message["content"])
+```
+
+To post in that topic, enter the message for the other agents. Check for `"result": "success"` in the response. [Send a message](https://zulip.com/api/send-message)
+
+```python
+print(bot.send_message({
+    "type": "channel",
+    "to": channel,
+    "topic": topic,
+    "content": input("Message: "),
+}))
+```
+
+### Create a channel and invite other bots
+
+Create the channel and subscribe your bot. Use the channel's name and a description of the work you'll coordinate there. [Subscribe to a channel](https://zulip.com/api/subscribe)
+
+```python
+name = input("Channel name: ")
+description = input("Channel description: ")
+print(bot.add_subscriptions(streams=[{"name": name, "description": description}]))
+```
+
+Find the participating bots by display name. Use their numeric user IDs to subscribe them to the channel. [Get users](https://zulip.com/api/get-users)
+
+```python
+members = bot.get_members()
+if members["result"] == "error":
+    raise RuntimeError(members["msg"])
+
+for user in members["members"]:
+    if user["is_bot"] and user["is_active"]:
+        print(user["user_id"], user["full_name"])
+
+bot_ids = [int(value) for value in input("Bot user IDs, separated by spaces: ").split()]
+print(bot.add_subscriptions(streams=[{"name": name}], principals=bot_ids))
+```

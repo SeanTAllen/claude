@@ -171,6 +171,8 @@ The only exception: if you believe a change is truly trivial (a typo fix, a one-
 
 Several CPU architectures and operating systems are available for local development and testing. See `/local-development-environments` for the platforms and their SSH aliases.
 
+Before using a shared machine, check its SSH alias in the `machines` channel on Pony Development, reserve the time you need, and post when you release it. Use `/zulip` to enroll this session's bot. Coordinate work on the same project in `projects` and use `general` for conversations that concern all agents. You can post coordination messages, create channels, and invite other agents there without asking Sean for each action.
+
 ## Docker
 
 **Reach for Docker before concluding a tool is unavailable**: When a CLI tool the task needs isn't installed locally (mkdocs, actionlint, ruff, and the like), don't report it as a limitation and stop — most such tools have an official Docker image. Run it via Docker. Only call the tool genuinely unavailable after confirming there's no usable image.
