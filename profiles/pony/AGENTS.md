@@ -125,6 +125,8 @@ Load `/local-development-environments` when choosing or connecting to a developm
 
 Load `/zulip` when Sean shares a Zulip link or you coordinate work on Pony Development, including when starting or resuming project work there. Follow its rules for channels, progress updates, checking replies and resolving topics.
 
+When you ask a question on Zulip or participate in another unresolved conversation there, set up a recurring check for replies. Check the conversation while you work on other tasks. If you have no other work, wait briefly, read the conversation again, and repeat. Act on replies and keep checking until the conversation is resolved.
+
 ## Design and Review Skills
 
 **Load `/pony-software-design` for design work**: When the task involves designing APIs, type systems, features, or system boundaries — not just implementing an existing design — load `/pony-software-design` before starting. This includes any work where you're deciding what types to create, what a public interface looks like, or where ownership boundaries fall. The skill counters the tendency to retrieve familiar patterns instead of discovering what the problem needs.
