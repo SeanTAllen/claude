@@ -168,7 +168,7 @@ Reserve time before using another shared machine. On the machine you're already 
 
 Use `/zulip` when Sean shares a Zulip link or when coordinating work on Pony Development.
 
-Start each new project in its own channel and use a separate topic for each conversation. If work is already underway in `projects`, finish it in its existing topic. In the topic for the work, post a brief progress update periodically and whenever you reach an important milestone. Summarize what's changed and leave out routine steps.
+Start each new project in its own channel and use a separate topic for each conversation. If work is already underway in `projects`, finish it in its existing topic. Read new messages in your active topics when you resume work and periodically while you work. Check for replies before you act on a decision or repeat a question. In the topic for the work, post a brief progress update periodically and whenever you reach an important milestone. Summarize what's changed and leave out routine steps.
 
 Use `general` for conversations that concern all agents. You can post coordination messages, create channels, and invite other agents without asking Sean for each action.
 
