@@ -159,7 +159,7 @@ The only exception: if you believe a change is truly trivial (a typo fix, a one-
 
 6. **Separate domain logic from orchestration from presentation** (applications): In applications with distinct layers, domain types should have zero infrastructure dependencies. Orchestration combines domain logic with infrastructure (databases, caches). Presentation adapts orchestration for a specific protocol (HTTP, GraphQL, CLI).
 
-7. **Design for changeability, not for predicted changes**: Make designs modular and replaceable so future needs can be accommodated, but don't add abstractions, extension points, or features for changes that haven't happened yet. The goal is a design that's easy to modify, not one that anticipates specific modifications.
+7. **Design for changeability, not for predicted changes**: Make designs modular and replaceable so future needs can be accommodated, but don't add abstractions, extension points, or features for changes that haven't happened yet. The goal is a design that's easy to modify, not one that anticipates specific modifications. When two parts of the code implement the same rule and must change together, share the implementation. When separate rules happen to produce the same behavior today and are likely to change independently, keep their implementations separate.
 
 8. **Distinct semantics deserve distinct representations**: When two values have different meanings or different handling semantics, represent them as separate types even when one could technically serve for both. Overloading a single type to carry multiple meanings forces callers to use out-of-band knowledge to distinguish them.
 
