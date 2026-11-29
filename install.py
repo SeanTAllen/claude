@@ -207,6 +207,10 @@ def directory_ignores_case(directory):
 
 
 def same_path_spelling(path, candidate):
+    if path == candidate:
+        return True
+    if str(path).casefold() != str(candidate).casefold():
+        return False
     for left, right in zip((path, *path.parents), (candidate, *candidate.parents)):
         if left.name == right.name:
             continue
@@ -269,8 +273,8 @@ class DestinationView:
                 if self.changed_path(logical) is None:
                     yield logical
         for child, entry in self.changes.items():
-            if child.parent == path and entry is not None:
-                yield child
+            if entry is not None and same_path_spelling(child.parent, path):
+                yield path / child.name
 
     def blocked(self, path):
         for parent in reversed(path.relative_to(self.home).parents):
