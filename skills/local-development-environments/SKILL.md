@@ -14,3 +14,11 @@ description: Load when choosing or connecting to one of Sean's development machi
 | `pony-rpi4-32` | 32-bit ARM Raspberry Pi running Debian Linux |
 
 From most machines, you can connect over SSH using a key. Use the alias configured on the machine you're connecting from, for example `ssh pony-macos-air`.
+
+The three Warren guests share one four-core host. Reserve one of the following slots in the `machines` channel for native x86-64 Linux development. Limit work to two agents across Warren. Use the [Warren runbook](https://github.com/SeanTAllen/nix-configurations/blob/main/hosts/pony-warren/README.md) to start the guest and obtain its SSH address and host key.
+
+| Slot | Environment |
+| --- | --- |
+| `pony-warren-ubuntu-26` | Ubuntu 26.04 on x86-64 |
+| `pony-warren-alpine-3-24` | Alpine 3.24 on x86-64 |
+| `pony-warren-fedora-45` | Fedora 45 on x86-64 |
