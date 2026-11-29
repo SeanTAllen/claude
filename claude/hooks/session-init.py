@@ -42,7 +42,7 @@ def print_claude_md():
     """Print global instruction file for re-injection after compaction."""
     claude_md = claude_home() / "CLAUDE.md"
     if claude_md.is_file():
-        print(claude_md.read_text(), end="")
+        sys.stdout.buffer.write(claude_md.read_bytes())
 
 
 CHECKS_BLOCK = re.compile(
@@ -64,7 +64,7 @@ def pre_send_context():
     if not claude_md.is_file():
         return f"WARNING: pre-send checks unavailable, no {claude_md}."
 
-    block = CHECKS_BLOCK.search(claude_md.read_text())
+    block = CHECKS_BLOCK.search(claude_md.read_text(encoding="utf-8"))
     if block is None:
         return (
             "WARNING: pre-send checks unavailable. The instruction file has no "

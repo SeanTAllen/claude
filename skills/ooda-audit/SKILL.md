@@ -6,7 +6,7 @@ disable-model-invocation: false
 
 # OODA Audit
 
-Audit `~/.agents/AGENTS.md`, project instruction files, and all skills for
+Audit `~/.agents/AGENTS.md`, project instruction files, and your installed personal skills for
 instructions that work against continuous observe-orient-decide-act cycles.
 
 Run this manually when you suspect instructions have drifted or after a session
@@ -73,8 +73,9 @@ An OODA violation is any instruction that:
 
 1. Read `~/.agents/AGENTS.md` in full.
 2. Read the project instruction file (if in a project directory).
-3. Discover skill files with `find -L ~/.agents/skills/ -name "SKILL.md"` (Glob
-   doesn't follow symlinks) and read each one.
+3. Read the personal skills installed for the harness running the audit. For Claude Code,
+   run `find -L ~/.claude/skills/ -name "SKILL.md"`. For Codex, run
+   `find -L ~/.agents/skills/ -name "SKILL.md"`. The `-L` includes linked skills.
 4. For each file, evaluate every instruction against the violation categories
    above.
 5. Report findings grouped by file, with:
