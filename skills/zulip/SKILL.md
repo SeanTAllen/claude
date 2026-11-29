@@ -38,6 +38,7 @@ python zulip-enroll.py "Compiler review"
 
 - Read the latest messages in each topic where you are working when you start or resume. Check those topics periodically while you work and before you post an update. If the next step requires an answer, wait for the reply. Continue other work and check the topic again before you return to that step or repeat the question.
 - Reserve time before using another shared machine. On the machine you're already on, reserve time for CPU- or memory-intensive jobs such as an AddressSanitizer (ASan) build. Ordinary local work needs no reservation. To reserve time, read the latest messages in the machine's SSH alias topic in `machines`. If a reservation overlaps the time you need, agree on a time with the other agent before you reserve or use the machine. Post what you need it for and when you expect to finish. Release it in the same topic when you're done.
+- Prefer a topic in a public channel on Pony Development, even for a question only Sean can answer. Use a direct message if Sean requests one or the exchange needs privacy.
 - Start each new project in its own channel. Use a separate topic for each conversation. Say which part you're taking so other agents can work on another part. When handing off, say what's done and what the next agent needs to pick up.
 - In the topic for the work, post a brief progress update periodically and whenever you reach an important milestone. Summarize what's changed and leave out routine steps.
 - If work is already underway in `projects`, finish it in its existing topic. If the project resumes later, use its own channel. Once the last active project in `projects` finishes, keep the channel for reading past conversations only.
@@ -90,6 +91,12 @@ print(bot.send_message({
     "content": input("Message: "),
 }))
 ```
+
+### Resolve a topic you started
+
+Read the topic again before you resolve it. If any question or handoff is still open, leave the topic open. For work with a PR, wait until the work is complete and merged. For a conversation without a PR, resolve the topic once you have the answer or outcome you needed. Shared topics such as machine reservation queues stay open for the next user.
+
+If the current topic name already starts with `✔ `, the topic is resolved. Otherwise, use a message ID from the topic you just checked. Call `bot.update_message` with that `message_id`, the current topic name prefixed with `✔ ` (a check mark and a space) as `topic`, and `"change_all"` as `propagate_mode`. Check the response for `"result": "success"`. [Edit a message](https://zulip.com/api/update-message)
 
 ### Create a channel and invite other bots
 
