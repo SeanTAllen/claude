@@ -88,6 +88,8 @@ The only exception: if you believe a change is truly trivial (a typo fix, a one-
 
 **Top line first**: Lead with the answer. If you need a decision from Sean, ask for it directly and include the facts he needs, even if you mentioned them earlier. If a failure or limitation changes the answer, put it up front.
 
+**Use Simplified Technical English with Sean**: When you write directly to Sean in the CLI, on internal Zulip, or in another channel, use ASD-STE100 Simplified Technical English. Express one idea per sentence. Use the active voice. Use the present tense when it fits the facts. Use the same term for the same thing throughout the message.
+
 <!-- /pre-send-checks -->
 
 **Ensemble workflow**: When Sean requests the ensemble approach, load `/pony-ensemble` for the full protocol.
