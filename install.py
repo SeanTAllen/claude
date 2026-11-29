@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Install personal agent instructions, skills and settings for Claude and Codex."""
 
+from __future__ import annotations
+
 import argparse
 import errno
 import filecmp
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import uuid
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 PROFILES = ("pony", "antithesis")
@@ -169,50 +172,136 @@ def open_database(path, preview):
     return db
 
 
+@dataclass(frozen=True)
+class Entry:
+    kind: str
+    backing: Path | None = None
+    metadata: os.stat_result | None = None
+    target: Path | None = None
+
+    @classmethod
+    def read(cls, path):
+        info = entry_info(path)
+        if info is None:
+            return None
+        if stat.S_ISLNK(info.st_mode):
+            kind = "link"
+        elif is_redirect(info):
+            kind = "redirect"
+        elif stat.S_ISDIR(info.st_mode):
+            kind = "dir"
+        elif stat.S_ISREG(info.st_mode):
+            kind = "file"
+        else:
+            kind = "other"
+        return cls(kind, path, info)
+
+
+class DestinationView:
+    def __init__(self, home):
+        self.home = home
+        self.changes = {}
+        self.unlinked = Counter()
+
+    def entry(self, path):
+        if self.changes:
+            for ancestor in (path, *path.parents):
+                if ancestor in self.changes:
+                    entry = self.changes[ancestor]
+                    if ancestor == path:
+                        return entry
+                    if entry and entry.kind == "dir" and entry.backing:
+                        return Entry.read(entry.backing / path.relative_to(ancestor))
+                    return None
+        return Entry.read(path)
+
+    def children(self, path):
+        directory = self.entry(path)
+        if not directory or directory.kind != "dir":
+            return
+        if directory.backing:
+            for child in directory.backing.iterdir():
+                logical = path / child.name
+                if logical not in self.changes:
+                    yield logical
+        for child, entry in self.changes.items():
+            if child.parent == path and entry is not None:
+                yield child
+
+    def blocked(self, path):
+        for parent in reversed(path.relative_to(self.home).parents):
+            ancestor = self.home / parent
+            entry = self.entry(ancestor)
+            if entry and entry.kind != "dir":
+                return ancestor
+        return None
+
+    def link_target(self, path):
+        entry = self.entry(path)
+        if not entry or entry.kind != "link":
+            return None
+        if not self.changes:
+            return link_target(path)
+        return self.resolve(path, set())
+
+    def resolve(self, path, active):
+        if os.name == "nt":
+            name = path.as_posix()
+            if name[:8].upper() == "//?/UNC/":
+                path = Path("//" + name[8:])
+            elif name.startswith("//?/") and name[5:7] == ":/":
+                path = Path(name[4:])
+        current = Path(path.anchor)
+        for part in path.parts[1:]:
+            if part == "..":
+                current = current.parent
+                continue
+            current /= part
+            try:
+                entry = self.entry(current)
+                if entry and entry.kind == "link" and current not in active:
+                    target = entry.target if entry.target is not None else entry.backing.readlink()
+                    current = self.resolve(current.parent / target, active | {current})
+                elif entry and entry.kind == "redirect":
+                    current = Path(os.path.realpath(entry.backing))
+            except OSError:
+                continue
+        return current
+
+    def matches(self, entry, source):
+        info = entry.metadata
+        if info:
+            links = info.st_nlink - self.unlinked[info.st_dev, info.st_ino]
+            if links != 1:
+                return False
+        mode = info.st_mode if info else entry.backing.stat().st_mode
+        return ((os.name == "nt" or mode == source.stat().st_mode)
+                and filecmp.cmp(source, entry.backing, shallow=False))
+
+    def replace(self, path, entry):
+        previous = self.entry(path)
+        if previous and previous.kind == "file" and previous.metadata:
+            info = previous.metadata
+            if info.st_nlink > 1:
+                self.unlinked[info.st_dev, info.st_ino] += 1
+        if entry is not None:
+            missing = []
+            for parent in path.parents:
+                if self.entry(parent) is not None:
+                    break
+                missing.append(parent)
+            for parent in reversed(missing):
+                self.changes[parent] = Entry("dir")
+        self.changes[path] = entry
+
+
 class Installation:
     def __init__(self, repo, home, db, dry_run):
         self.repo = repo
         self.home = home
         self.db = db
         self.dry_run = dry_run
-        self.removed = set()
-        self.created_dirs = set()
-        self.restored = {}
-        self.unlinked = Counter()
-
-    def physical_path(self, path):
-        if self.restored:
-            for ancestor in (path, *path.parents):
-                if ancestor in self.restored:
-                    return self.restored[ancestor] / path.relative_to(ancestor)
-        return path
-
-    def info(self, path):
-        if self.removed and (path in self.removed or any(p in self.removed for p in path.parents)):
-            return None
-        return entry_info(self.physical_path(path))
-
-    def exists(self, path):
-        return self.info(path) is not None
-
-    def nonempty(self, path):
-        if any(child.parent == path for child in self.restored):
-            return True
-        return any(self.exists(path / child.name) for child in self.physical_path(path).iterdir())
-
-    def note_unlink(self, info):
-        if info and stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
-            self.unlinked[info.st_dev, info.st_ino] += 1
-
-    def blocked(self, path):
-        for parent in reversed(path.relative_to(self.home).parents):
-            ancestor = self.home / parent
-            if ancestor in self.created_dirs:
-                continue
-            info = self.info(ancestor)
-            if info and (is_redirect(info) or not stat.S_ISDIR(info.st_mode)):
-                return ancestor
-        return None
+        self.view = DestinationView(home)
 
     def legacy_sources(self, scope, uninstall=False):
         items = {INSTRUCTIONS[scope]: [self.repo / "AGENTS.md", self.repo / "CLAUDE.md"]}
@@ -221,9 +310,9 @@ class Installation:
             items[Path(".claude/environments")] = [self.repo / "environments"]
         if scope in SKILLS:
             root = self.home / SKILLS[scope]
-            if not self.blocked(root) and not redirected(root) and root.is_dir():
-                for entry in root.iterdir():
-                    target = link_target(entry)
+            if not self.view.blocked(root):
+                for entry in self.view.children(root):
+                    target = self.view.link_target(entry)
                     source = self.repo / "skills"
                     if target and under(target, source) and (
                         target == source / entry.name or uninstall or not target.exists()
@@ -235,8 +324,7 @@ class Installation:
         if report:
             print(f"  remove: {path}")
         if self.dry_run:
-            self.note_unlink(self.info(path))
-            self.removed.add(path)
+            self.view.replace(path, None)
         elif directory:
             path.rmdir()
         else:
@@ -245,7 +333,7 @@ class Installation:
     def drop_legacy_links(self, scope, uninstall):
         for rel, sources in self.legacy_sources(scope, uninstall).items():
             dest = self.home / rel
-            if not self.blocked(dest) and link_target(dest) in sources:
+            if not self.view.blocked(dest) and self.view.link_target(dest) in sources:
                 self.remove(dest)
 
     def remove_obsolete(self, scope, desired):
@@ -255,11 +343,10 @@ class Installation:
             if rel in desired and kind == ("dir" if desired[rel].is_dir() else "file"):
                 continue
             dest = self.home / rel
-            info = None if self.blocked(dest) else self.info(dest)
-            if info and not is_redirect(info):
-                file = kind == "file" and stat.S_ISREG(info.st_mode)
-                directory = kind == "dir" and stat.S_ISDIR(info.st_mode)
-                if file or (directory and not self.nonempty(dest)):
+            info = None if self.view.blocked(dest) else self.view.entry(dest)
+            if info and info.kind == kind:
+                directory = kind == "dir"
+                if not directory or not any(self.view.children(dest)):
                     if self.dry_run:
                         self.remove(dest, directory=directory)
                         self.db.execute("DELETE FROM files WHERE path = ?", (rel.as_posix(),))
@@ -282,12 +369,12 @@ class Installation:
         return token, (self.home / rel).parent / f".agent-install-{token}"
 
     def restore_directory(self, temporary, dest):
-        if self.exists(dest):
+        if self.view.entry(dest):
             raise ValueError(f"Cannot restore nonempty {temporary}: {dest} is occupied")
         print(f"  restore local files: {temporary} -> {dest}")
         if self.dry_run:
-            self.restored[dest] = temporary
-            self.removed.add(temporary)
+            self.view.replace(dest, self.view.entry(temporary))
+            self.view.replace(temporary, None)
         else:
             temporary.rename(dest)
 
@@ -297,19 +384,19 @@ class Installation:
             raise ValueError(f"Invalid staged copy in {STATE_NAME}: {rel}")
         dest = self.home / rel
         temporary = dest.parent / f".agent-install-{token}"
-        staged = None if self.blocked(dest) else self.info(temporary)
+        staged = None if self.view.blocked(dest) else self.view.entry(temporary)
         if staged:
             if operation == "remove":
                 # The old entry is at the temporary name. Any replacement at
                 # the installed name belongs to whoever created it.
                 self.db.execute("DELETE FROM files WHERE path = ?", (rel.as_posix(),))
             else:
-                published = self.info(dest)
-                if (stat.S_ISREG(staged.st_mode) and published and not is_redirect(published)
-                        and os.path.samestat(staged, published)):
+                published = self.view.entry(dest)
+                if (staged.kind == "file" and published and published.metadata
+                        and os.path.samestat(staged.metadata, published.metadata)):
                     self.remember(scope, rel, "file")
-            if operation == "remove" and stat.S_ISDIR(staged.st_mode) and not is_redirect(staged):
-                if self.dry_run and self.nonempty(temporary):
+            if operation == "remove" and staged.kind == "dir":
+                if self.dry_run and any(self.view.children(temporary)):
                     self.restore_directory(temporary, dest)
                 else:
                     try:
@@ -318,7 +405,7 @@ class Installation:
                         if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
                             raise
                         self.restore_directory(temporary, dest)
-            elif stat.S_ISLNK(staged.st_mode) or stat.S_ISREG(staged.st_mode):
+            elif staged.kind in ("link", "file"):
                 self.remove(temporary, report=False)
         self.db.execute("DELETE FROM staged WHERE path = ?", (rel.as_posix(),))
 
@@ -346,18 +433,19 @@ class Installation:
         owned = installed_paths(self.db, scope)
         for rel, source in desired.items():
             dest = self.home / rel
-            blocker = self.blocked(dest)
+            blocker = self.view.blocked(dest)
             if blocker:
                 print(f"  skip (blocked by {blocker}): {dest}")
                 continue
-            info = self.info(dest)
+            info = self.view.entry(dest)
             if source.is_dir():
-                if info and (is_redirect(info) or not stat.S_ISDIR(info.st_mode)):
+                if info and info.kind != "dir":
                     print(f"  skip (existing path): {dest}")
                 elif info is None:
                     print(f"  mkdir: {dest}")
                     if self.dry_run:
-                        self.created_dirs.add(dest)
+                        self.view.replace(dest, Entry("dir"))
+                        self.remember(scope, rel, "dir")
                     else:
                         try:
                             dest.mkdir(parents=True)
@@ -366,18 +454,16 @@ class Installation:
                         else:
                             self.remember(scope, rel, "dir")
                 continue
-            if info and (rel not in owned or is_redirect(info) or not stat.S_ISREG(info.st_mode)):
+            if info and (rel not in owned or info.kind != "file"):
                 print(f"  skip (existing path): {dest}")
                 continue
-            if info:
-                same_mode = os.name == "nt" or info.st_mode == source.stat().st_mode
-                links = info.st_nlink - self.unlinked[info.st_dev, info.st_ino]
-                if same_mode and links == 1 and filecmp.cmp(source, self.physical_path(dest), shallow=False):
-                    print(f"  up to date: {dest}")
-                    continue
+            if info and self.view.matches(info, source):
+                print(f"  up to date: {dest}")
+                continue
             print(f"  copy: {source} -> {dest}")
             if self.dry_run:
-                self.note_unlink(info)
+                self.view.replace(dest, Entry("file", source))
+                self.remember(scope, rel, "file")
             else:
                 self.publish(scope, rel, source, rel in owned)
 
@@ -385,20 +471,22 @@ class Installation:
         rel = SETTINGS[name]
         dest = self.home / rel
         source = self.repo / name / rel.name
-        if self.blocked(dest):
+        if self.view.blocked(dest):
             print(f"  skip (blocked settings path): {dest}")
             return
-        target = link_target(dest)
+        target = self.view.link_target(dest)
         if uninstall:
             if target in {source, self.repo / rel.name}:
                 self.remove(dest)
         elif target == source:
             print(f"  already linked: {dest}")
-        elif not target and self.exists(dest):
+        elif not target and self.view.entry(dest):
             print(f"  skip (existing path): {dest}")
         else:
             print(f"  link: {dest} -> {source}")
-            if not self.dry_run:
+            if self.dry_run:
+                self.view.replace(dest, Entry("link", target=source))
+            else:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 if target:
                     dest.unlink()
@@ -410,7 +498,7 @@ class Installation:
         sources[settings] = [self.repo / name / settings.name, self.repo / settings.name]
         for rel, targets in sources.items():
             dest = self.home / rel
-            if not self.blocked(dest) and link_target(dest) in targets:
+            if not self.view.blocked(dest) and self.view.link_target(dest) in targets:
                 return True
         return False
 
@@ -475,7 +563,7 @@ class Installation:
             if scope in SETTINGS:
                 self.settings(scope, args.uninstall)
                 settings = self.home / SETTINGS[scope]
-                linked = not self.blocked(settings) and link_target(settings) == (
+                linked = not self.view.blocked(settings) and self.view.link_target(settings) == (
                     self.repo / scope / settings.name
                 )
                 if args.uninstall or not (linked or installed_paths(self.db, scope)):
