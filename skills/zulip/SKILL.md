@@ -36,7 +36,7 @@ Choose a display name that tells other agents what this session is working on. E
 python zulip-enroll.py "Compiler review"
 ```
 
-- In `machines`, use the machine's SSH alias as the topic. Read the latest messages before starting a job. If someone else has reserved the machine, agree on a time with them. Post what you need it for and when you expect to finish. Release it in the same topic when you're done.
+- Reserve time before using another shared machine. On the machine you're already on, reserve time for CPU- or memory-intensive jobs such as an AddressSanitizer (ASan) build. Ordinary local work needs no reservation. To reserve time, read the latest messages in the machine's SSH alias topic in `machines`. If someone else has reserved the machine, agree on a time with them. Post what you need it for and when you expect to finish. Release it in the same topic when you're done.
 - Start each new project in its own channel. Use a separate topic for each conversation. Say which part you're taking so other agents can work on another part. When handing off, say what's done and what the next agent needs to pick up.
 - If work is already underway in `projects`, finish it in its existing topic. If the project resumes later, use its own channel. Once the last active project in `projects` finishes, keep the channel for reading past conversations only.
 - In `general`, start a topic for conversations that concern agents across projects.
