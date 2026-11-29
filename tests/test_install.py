@@ -28,6 +28,10 @@ def link(path, target, directory=False):
     path.symlink_to(target, target_is_directory=directory)
 
 
+def actions(output):
+    return [line for line in output.splitlines() if line.startswith("  ")]
+
+
 def snapshot(root):
     entries = {}
     for parent, directories, files in os.walk(root):
@@ -274,9 +278,13 @@ class InstallerTest(unittest.TestCase):
             link(self.home / dest / "foreign", outside / "other", True)
             link(self.home / dest / "foreign-dangling", outside / "missing", True)
         before = snapshot(self.home)
-        self.cli("--profile", "antithesis", "--claude", "--codex", "--dry-run")
+        args = ("--profile", "antithesis", "--claude", "--codex")
+        preview = self.cli(*args, "--dry-run")
         self.assertEqual(snapshot(self.home), before)
-        self.cli("--profile", "antithesis", "--claude", "--codex")
+        actual = self.cli(*args)
+        for rel in SETTINGS.values():
+            self.assertIn(f"  already linked: {self.home / rel}", actions(actual))
+        self.assertCountEqual(actions(preview), actions(actual))
         links = {path for path, value in snapshot(self.home).items() if value[0] == "link"}
         expected = {Path(path) for path in SETTINGS.values()}
         for dest in SKILLS.values():
@@ -290,6 +298,46 @@ class InstallerTest(unittest.TestCase):
                          (self.repo / "claude/hooks/session-init.py").read_bytes())
         self.assertEqual((self.home / ".claude/environments/windows.md").read_bytes(),
                          (self.repo / "environments/windows.md").read_bytes())
+
+    def test_dry_run_preserves_codex_link_through_migrated_shared_instructions(self):
+        for relative in (False, True):
+            with self.subTest(relative=relative):
+                self.fresh_home(f"home-{relative}")
+                shared = self.home / SHARED
+                codex = self.home / INSTRUCTIONS["codex"]
+                link(shared, self.repo / "AGENTS.md")
+                link(codex, Path("..") / SHARED if relative else shared)
+                original = codex.readlink()
+                args = ("--profile", "pony", "--codex")
+                before = snapshot(self.home)
+                preview = self.cli(*args, "--dry-run")
+                self.assertEqual(snapshot(self.home), before)
+
+                actual = self.cli(*args)
+                self.assertEqual(codex.readlink(), original)
+                self.assertEqual(codex.read_bytes(), self.profile("pony").read_bytes())
+                self.assertIn(f"  skip (existing path): {codex}", actions(actual))
+                self.assertEqual(actions(preview), actions(actual))
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX directory permissions")
+    def test_dry_run_preserves_link_to_inaccessible_target(self):
+        outside = self.root / "inaccessible"
+        target = outside / "instructions"
+        write(target, b"local instructions")
+        outside.chmod(0)
+        self.addCleanup(outside.chmod, 0o700)
+        if os.access(outside, os.X_OK):
+            self.skipTest("process can traverse the restricted directory")
+        codex = self.home / INSTRUCTIONS["codex"]
+        link(codex, target)
+        args = ("--profile", "pony", "--codex")
+        before = snapshot(self.home)
+        preview = self.cli(*args, "--dry-run")
+        self.assertEqual(snapshot(self.home), before)
+        actual = self.cli(*args)
+        self.assertEqual(codex.readlink(), target)
+        self.assertIn(f"  skip (existing path): {codex}", actions(actual))
+        self.assertEqual(actions(preview), actions(actual))
 
     def test_unselected_legacy_instruction_alone_blocks_switch(self):
         for selected, other in (("claude", "codex"), ("codex", "claude")):

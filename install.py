@@ -180,6 +180,8 @@ class Entry:
             return None
         if stat.S_ISLNK(info.st_mode):
             kind = "link"
+        elif os.name == "nt" and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT:
+            kind = "junction"
         elif is_redirect(info):
             kind = "redirect"
         elif stat.S_ISDIR(info.st_mode):
@@ -234,9 +236,11 @@ class DestinationView:
         entry = self.entry(path)
         if not entry or entry.kind != "link":
             return None
-        if not self.changes:
-            return Path(os.path.realpath(path))
-        return self.resolve(path, set())
+        if self.changes:
+            target, changed = self.resolve(path, set())
+            if changed:
+                return target
+        return Path(os.path.realpath(path))
 
     def resolve(self, path, active):
         if os.name == "nt":
@@ -246,21 +250,24 @@ class DestinationView:
             elif name.startswith("//?/") and name[5:7] == ":/":
                 path = Path(name[4:])
         current = Path(os.path.realpath(path.anchor))
+        changed = False
         for part in path.parts[1:]:
             if part == "..":
                 current = current.parent
                 continue
             current /= part
+            changed |= current in self.changes
             try:
                 entry = self.entry(current)
-                if entry and entry.kind == "link" and current not in active:
+                if entry and entry.kind in ("link", "junction") and current not in active:
                     target = entry.target if entry.target is not None else entry.backing.readlink()
-                    current = self.resolve(current.parent / target, active | {current})
+                    current, target_changed = self.resolve(current.parent / target, active | {current})
+                    changed |= target_changed
                 elif entry and entry.kind == "redirect":
                     current = Path(os.path.realpath(entry.backing))
             except OSError:
                 continue
-        return current
+        return current, changed
 
     def matches(self, entry, source):
         info = entry.metadata
