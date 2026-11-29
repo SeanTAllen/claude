@@ -319,6 +319,38 @@ class InstallerTest(unittest.TestCase):
                 self.assertIn(f"  skip (existing path): {codex}", actions(actual))
                 self.assertEqual(actions(preview), actions(actual))
 
+    def test_dry_run_recognizes_case_alias_for_migrated_shared_instructions(self):
+        shared = self.home / SHARED
+        link(shared, self.repo / "AGENTS.md")
+        alias = self.home / ".AGENTS/agents.md"
+        if not alias.is_symlink():
+            self.skipTest("requires a case-insensitive destination directory")
+        codex = self.home / INSTRUCTIONS["codex"]
+        link(codex, alias)
+        args = ("--profile", "pony", "--codex")
+        preview = self.cli(*args, "--dry-run")
+        actual = self.cli(*args)
+        self.assertTrue(codex.is_symlink())
+        self.assertIn(f"  skip (existing path): {codex}", actions(actual))
+        self.assertEqual(actions(preview), actions(actual))
+
+    @unittest.skipUnless(os.name == "posix", "requires hard links to a symlink")
+    def test_dry_run_distinguishes_case_sensitive_hard_link_names(self):
+        shared = self.home / SHARED
+        link(shared, self.repo / "AGENTS.md")
+        separate = shared.with_name("agents.md")
+        if separate.is_symlink():
+            self.skipTest("requires a case-sensitive destination directory")
+        os.link(shared, separate, follow_symlinks=False)
+        codex = self.home / INSTRUCTIONS["codex"]
+        link(codex, separate)
+        args = ("--profile", "pony", "--codex")
+        preview = self.cli(*args, "--dry-run")
+        actual = self.cli(*args)
+        self.assertIn(f"  remove: {codex}", actions(actual))
+        self.assertEqual(actions(preview), actions(actual))
+        self.assertTrue(separate.is_symlink())
+
     @unittest.skipUnless(os.name == "posix", "requires POSIX directory permissions")
     def test_dry_run_preserves_link_to_inaccessible_target(self):
         outside = self.root / "inaccessible"
@@ -944,6 +976,28 @@ runpy.run_path("install.py", run_name="__main__")
         self.assertEqual(modes, ["initial mode: 600"])
         self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o600)
         self.assertEqual(installed.read_bytes(), source.read_bytes())
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory junction")
+    def test_dry_run_follows_junction_to_migrated_shared_instructions(self):
+        shared = self.home / SHARED
+        link(shared, self.repo / "AGENTS.md")
+        junction = self.root / "shared-alias"
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", junction.name,
+                        str(shared.parent.relative_to(self.root))],
+                       cwd=self.root, check=True, capture_output=True, timeout=30)
+        self.assertEqual(junction.lstat().st_reparse_tag, stat.IO_REPARSE_TAG_MOUNT_POINT)
+        codex = self.home / INSTRUCTIONS["codex"]
+        link(codex, junction / shared.name)
+        original = codex.readlink()
+        args = ("--profile", "pony", "--codex")
+        before = snapshot(self.home)
+        preview = self.cli(*args, "--dry-run")
+        self.assertEqual(snapshot(self.home), before)
+        actual = self.cli(*args)
+        self.assertEqual(codex.readlink(), original)
+        self.assertEqual(codex.read_bytes(), self.profile("pony").read_bytes())
+        self.assertIn(f"  skip (existing path): {codex}", actions(actual))
+        self.assertEqual(actions(preview), actions(actual))
 
     @unittest.skipUnless(os.name == "nt", "Windows directory junction")
     def test_preserve_windows_junction(self):

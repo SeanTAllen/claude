@@ -193,17 +193,65 @@ class Entry:
         return cls(kind, path, info)
 
 
+def directory_ignores_case(directory):
+    for parent in (directory, *directory.parents):
+        try:
+            names = set(os.listdir(parent))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        for name in names:
+            alternate = name.swapcase()
+            if alternate != name:
+                return alternate not in names and entry_info(parent / alternate) is not None
+    return False
+
+
+def same_path_spelling(path, candidate):
+    for left, right in zip((path, *path.parents), (candidate, *candidate.parents)):
+        if left.name == right.name:
+            continue
+        left_info = entry_info(left)
+        right_info = entry_info(right)
+        if left_info is None and right_info is None:
+            if not directory_ignores_case(left.parent):
+                return False
+        elif not (left_info and right_info and os.path.samestat(left_info, right_info)):
+            return False
+        elif not stat.S_ISDIR(left_info.st_mode) and left_info.st_nlink > 1:
+            names = os.listdir(left.parent)
+            if left.name in names and right.name in names:
+                return False
+    return True
+
+
 class DestinationView:
     def __init__(self, home):
         self.home = home
         self.changes = {}
+        self.spellings = {}
         self.unlinked = Counter()
+
+    def changed_path(self, path):
+        if path in self.changes:
+            return path
+        for candidate in self.spellings.get(str(path).casefold(), ()):
+            if same_path_spelling(path, candidate):
+                return candidate
+        return None
+
+    def record(self, path, entry):
+        key = self.changed_path(path)
+        if key is None:
+            key = path
+            self.spellings.setdefault(str(path).casefold(), []).append(path)
+        self.changes[key] = entry
 
     def entry(self, path):
         if self.changes:
             for ancestor in (path, *path.parents):
-                if ancestor in self.changes:
-                    entry = self.changes[ancestor]
+                key = self.changed_path(ancestor)
+                if key is not None:
+                    entry = self.changes[key]
                     if ancestor == path:
                         return entry
                     if entry and entry.kind == "dir" and entry.backing:
@@ -218,7 +266,7 @@ class DestinationView:
         if directory.backing:
             for child in directory.backing.iterdir():
                 logical = path / child.name
-                if logical not in self.changes:
+                if self.changed_path(logical) is None:
                     yield logical
         for child, entry in self.changes.items():
             if child.parent == path and entry is not None:
@@ -256,8 +304,8 @@ class DestinationView:
                 current = current.parent
                 continue
             current /= part
-            changed |= current in self.changes
             try:
+                changed |= self.changed_path(current) is not None
                 entry = self.entry(current)
                 if entry and entry.kind in ("link", "junction") and current not in active:
                     target = entry.target if entry.target is not None else entry.backing.readlink()
@@ -292,8 +340,8 @@ class DestinationView:
                     break
                 missing.append(parent)
             for parent in reversed(missing):
-                self.changes[parent] = Entry("dir")
-        self.changes[path] = entry
+                self.record(parent, Entry("dir"))
+        self.record(path, entry)
 
 
 class Installation:
