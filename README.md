@@ -2,80 +2,62 @@
 
 My global instructions, settings, skills, hooks, and environment-specific configuration for Claude Code and Codex CLI.
 
-## Layout
-
-```
-AGENTS.md              Global instruction file (installed as CLAUDE.md / AGENTS.md per harness)
-skills/                Shared skills (installed to all harnesses)
-environments/          Platform-specific environment config
-claude/
-  settings.json        Claude Code settings
-  hooks/               Claude Code context-injection hooks
-codex/
-  config.toml          Codex CLI settings
-install.py             Symlink installer for all harnesses
-```
-
 ## Installation
 
-Clone the repo, then run the install script:
+Installation requires Python 3, Git, and a clone of this repository. Run the installer from the clone. Choose `pony` for Pony work or `antithesis` for Antithesis work. For example, to install the Pony instructions for all detected harnesses, run
 
+```sh
+python install.py --profile pony
 ```
-python install.py
+
+The installer detects Claude Code from `~/.claude` and Codex CLI from either `~/.codex` or `~/.agents`. Use `--claude`, `--codex`, or both to select harnesses explicitly, including on a fresh machine. Add `--dry-run` to preview an install or uninstall.
+
+On a fresh machine, also install the Pony design and review skills used by both profiles. Follow the installation instructions in [ponylang/llm-skills](https://github.com/ponylang/llm-skills).
+
+Both profiles install the same skills, settings, hooks, and environment files for a given harness. The profile selects the instructions from `profiles/pony/AGENTS.md` or `profiles/antithesis/AGENTS.md`. Each installation includes a copy at `~/.agents/AGENTS.md` where skills can read it from either harness.
+
+| Source in the clone | Claude Code destination | Codex CLI destination |
+| --- | --- | --- |
+| `profiles/<profile>/AGENTS.md` | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md` |
+| `skills/<name>/` | `~/.claude/skills/<name>/` | `~/.agents/skills/<name>/` |
+| `claude/hooks/` | `~/.claude/hooks/` | |
+| `environments/` | `~/.claude/environments/` | |
+| `claude/settings.json` | `~/.claude/settings.json` (symlink) | |
+| `codex/config.toml` | | `~/.codex/config.toml` (symlink) |
+
+Only the two settings files use symlinks. On Windows, creating those links requires Developer Mode or administrator privileges. The installation filesystem must also support hard links so the installer can publish a new copy without overwriting a file created by another process.
+
+Run one installer at a time. Keep destination directories in place throughout each install or uninstall. When the installer is replacing or removing a symlink, leave that link in place until the command finishes. You can still save settings through an existing link.
+
+If a regular file already occupies a destination on first install, the installer reports it and skips that file. To use the repository version, move your file aside and rerun the installer. Skills from other repositories and files you add inside an installed directory stay in place.
+
+## Updating and editing
+
+After pulling changes, rerun the install command with your profile. If you use only one harness, pass its flag on each run. This refreshes the installed copies and removes files the installer previously copied that are now absent from the repository.
+
+Edit instructions, skills, hooks, and environment files in the clone. The installer copies tracked skill, hook, and environment files from the working tree, including uncommitted edits. Stage new files with `git add` to include them. Edits to installed copies are lost on reinstall. The two profile instruction files are maintained separately. To change a rule for both profiles, edit both files.
+
+When the settings files are linked, changes made through `~/.claude/settings.json` or `~/.codex/config.toml` change the corresponding files in the clone and appear in `git diff`.
+
+All harnesses installed from this repository share one profile. To switch profiles, select all installed harnesses in the same command. For example, to switch both to Antithesis, run
+
+```sh
+python install.py --profile antithesis --claude --codex
 ```
 
-With no flags, the script auto-detects which harnesses are installed (`~/.claude` for Claude Code, `~/.codex` or `~/.agents` for Codex) and installs for all of them. Use `--claude` and/or `--codex` to target specific harnesses.
+## Migrating from a symlink install
 
-**Shared** (always installed):
+Run `git pull` in the clone you used to install, then rerun the installer with your chosen profile. The pull removes the old top-level `AGENTS.md`, so links to it will be broken until you reinstall. The installer replaces the old instruction, skill, hook, and environment links with copies. If both harnesses are installed, select both when migrating to Antithesis.
 
-- `~/.agents/AGENTS.md` → repo's `AGENTS.md` (canonical path for skills to read regardless of harness)
+Installs dating from when `CLAUDE.md`, `settings.json`, and `hooks/` were at the top of the clone can use the same procedure. If you are moving the clone, uninstall from its original location first, then reinstall from the new location.
 
-**Claude Code:**
+If you still have memories under `~/.claude/memory-inbox/`, move them into `~/.agents/memory-inbox/`, keeping their repository subdirectories.
 
-- `~/.claude/CLAUDE.md` → repo's `AGENTS.md`
-- `~/.claude/settings.json` → repo's `claude/settings.json`
-- `~/.claude/environments/` → repo's `environments/`
-- `~/.claude/hooks/` → repo's `claude/hooks/`
-- Each skill directory in `skills/` → `~/.claude/skills/<name>/`
+## Uninstalling
 
-**Codex CLI:**
+Run `python install.py --uninstall` to remove this repository’s installed files and links from all detected harnesses. Use `--claude` or `--codex` to uninstall from one harness. The shared `~/.agents/AGENTS.md` stays until the last harness using it is uninstalled. The installer rejects `--profile` with `--uninstall`.
 
-- `~/.codex/AGENTS.md` → repo's `AGENTS.md`
-- `~/.codex/config.toml` → repo's `codex/config.toml`
-- Each skill directory in `skills/` → `~/.agents/skills/<name>/`
-
-Skills are symlinked individually so that skills from other repos can coexist.
-
-Rerun `python install.py` after pulling an update that adds a skill.
-
-Other options:
-
-- `--dry-run` — preview what would be done without making changes
-- `--uninstall` — remove all symlinks pointing into this repo
-
-### Prerequisites
-
-- Python 3
-- On Windows, symlinks require Developer Mode enabled or running as administrator
-
-### Existing files
-
-The script never overwrites files that aren't symlinks. If you have existing files that conflict, remove them first, then re-run.
-
-## Migrating from the old layout
-
-If you have an existing install from before the restructure (when the repo had `CLAUDE.md`, `settings.json`, and `hooks/` at the top level):
-
-1. `git pull` to get the new structure.
-2. `python install.py --uninstall` to remove old symlinks.
-3. `python install.py` to create new ones.
-4. If you have an existing memory inbox, move it: `mv ~/.claude/memory-inbox ~/.agents/memory-inbox`
-
-If you renamed or moved the local directory (e.g. to match a repo rename), update your clone path first, then run the install script — symlinks point to the local filesystem path, not the GitHub URL.
-
-## Editing
-
-Since everything is symlinked, edits to the installed files are edits in the repo. Just commit and push.
+The installer records which paths it owns in `~/.agent-config-install.sqlite3`. Keep this file between runs so updates and uninstalls can identify those paths. An empty database can remain after the last uninstall. If an install is interrupted just after creating a directory, uninstall can leave that directory empty.
 
 ## Environments
 

@@ -1,359 +1,521 @@
 #!/usr/bin/env python3
-"""Install configuration by symlinking repo files into your AI harness.
+"""Install personal agent instructions, skills and settings for Claude and Codex."""
 
-Usage:
-    python install.py              Install for all detected harnesses
-    python install.py --claude     Install for Claude Code
-    python install.py --codex      Install for Codex
-    python install.py --claude --codex   Install for both
-    python install.py --uninstall  Remove all symlinks pointing into this repo
-    python install.py --dry-run    Show what would be done without doing it
-
-What it does:
-- Shared: symlinks AGENTS.md into ~/.agents/AGENTS.md (canonical path
-  for skills to read regardless of harness).
-- Claude Code: symlinks AGENTS.md as CLAUDE.md, claude/settings.json,
-  claude/hooks/, environments/, and each skill directory into ~/.claude/.
-- Codex: symlinks AGENTS.md and codex/config.toml into ~/.codex/ and
-  each skill directory into ~/.agents/skills/.
-
-Harness selection:
-- With no --claude/--codex flag, installs for every harness detected on this
-  machine: Claude Code if ~/.claude exists; Codex if ~/.codex or ~/.agents
-  exists. Pass --claude and/or --codex to force specific targets regardless of
-  what is detected (the target directories are created as needed).
-
-Existing symlinks pointing into this repo are updated silently.
-Existing files/directories that are NOT symlinks are never overwritten —
-the script reports them and skips. Remove them manually first if you want
-the symlink to take over.
-
-On Windows, symlinks require either Developer Mode enabled or running as
-administrator.
-"""
-
+import argparse
+import errno
+import filecmp
+import os
+import shutil
+import sqlite3
+import stat
+import subprocess
 import sys
+import uuid
+from collections import Counter
 from pathlib import Path
 
-HARNESSES = {
-    "claude": {
-        "label": "Claude Code",
-        "markers": (".claude",),
-        "skills": (".claude", "skills"),
-    },
-    "codex": {
-        "label": "Codex",
-        "markers": (".codex", ".agents"),
-        "skills": (".agents", "skills"),
-    },
+PROFILES = ("pony", "antithesis")
+INSTRUCTIONS = {
+    "shared": Path(".agents/AGENTS.md"),
+    "claude": Path(".claude/CLAUDE.md"),
+    "codex": Path(".codex/AGENTS.md"),
 }
+SETTINGS = {
+    "claude": Path(".claude/settings.json"),
+    "codex": Path(".codex/config.toml"),
+}
+SKILLS = {"claude": Path(".claude/skills"), "codex": Path(".agents/skills")}
+STATE_NAME = ".agent-config-install.sqlite3"
 
 
-def repo_dir():
-    return Path(__file__).resolve().parent
+def arguments():
+    parser = argparse.ArgumentParser(
+        description=__doc__, allow_abbrev=False,
+        epilog="Without --claude or --codex, select Claude if ~/.claude is a directory "
+               "and Codex if either ~/.codex or ~/.agents is a directory.",
+    )
+    parser.add_argument("--profile", choices=PROFILES,
+                        help="instruction profile (required for installation)")
+    for name in SETTINGS:
+        parser.add_argument(f"--{name}", action="store_true",
+                            help=f"select {name} explicitly")
+    parser.add_argument("--dry-run", action="store_true", help="preview changes")
+    parser.add_argument("--uninstall", action="store_true",
+                        help="remove installed files and settings links")
+    args = parser.parse_args()
+    if args.uninstall and args.profile:
+        parser.error("--uninstall does not take a --profile")
+    if not args.uninstall and args.profile is None:
+        parser.error("installation requires --profile pony or --profile antithesis")
+    return args
 
 
-def skills_dir(home, name):
-    return home.joinpath(*HARNESSES[name]["skills"])
-
-
-def detected(home, name):
-    return any((home / marker).is_dir() for marker in HARNESSES[name]["markers"])
-
-
-def selected_harnesses(args, home):
-    forced = [name for name in HARNESSES if f"--{name}" in args]
-    if forced:
-        return forced
-    return [name for name in HARNESSES if detected(home, name)]
-
-
-def blocking_ancestor(path):
-    """Return the nearest existing ancestor of path that is not a directory."""
-    for candidate in (path, *path.parents):
-        if candidate.is_symlink() and not candidate.exists():
-            return candidate
-        if candidate.exists():
-            return None if candidate.is_dir() else candidate
+def link_target(path):
+    if path.is_symlink():
+        return Path(os.path.realpath(path))
     return None
 
 
-def symlink(src, dst, dry_run):
-    """Create a symlink from dst -> src. Returns a status message."""
-    if dst.is_symlink():
-        current_target = dst.resolve()
-        if current_target == src.resolve():
-            return f"  skip (already linked): {dst}"
-        if not dry_run:
-            dst.unlink()
-            dst.symlink_to(src, target_is_directory=src.is_dir())
-        return f"  update link: {dst} -> {src}"
-
-    if dst.exists():
-        return f"  SKIP (exists, not a symlink): {dst}"
-
-    if not dry_run:
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.symlink_to(src, target_is_directory=src.is_dir())
-    return f"  link: {dst} -> {src}"
-
-
-def install_skills(repo, dst, dry_run, indent=""):
-    """Symlink each skill directory from repo's skills/ into dst."""
-    skills_src = repo / "skills"
-    blocker = blocking_ancestor(dst)
-    if blocker is not None:
-        print(f"{indent}  SKIP (not a directory): {blocker}")
-        return
-    if not skills_src.exists():
-        print(f"{indent}  (no skills/ directory in repo)")
-        return
-    found_any = False
-    for skill_dir in sorted(skills_src.iterdir()):
-        if not skill_dir.is_dir():
-            continue
-        found_any = True
-        msg = symlink(skill_dir, dst / skill_dir.name, dry_run)
-        print(f"{indent}{msg}")
-    if not found_any:
-        print(f"{indent}  (no skill directories found)")
-    remove_stale_symlinks(skills_src, dst, dry_run, indent)
-
-
-def install_shared(repo, home, dry_run):
-    """Install harness-neutral config: canonical AGENTS.md."""
-    agents_home = home / ".agents"
-    print("  AGENTS.md (canonical):")
-    print("  " + symlink(repo / "AGENTS.md", agents_home / "AGENTS.md", dry_run))
-
-
-def install_claude(repo, home, dry_run):
-    """Install Claude Code config: AGENTS.md as CLAUDE.md, settings, environments, hooks, skills."""
-    claude_home = home / ".claude"
-
-    print("  CLAUDE.md:")
-    print("  " + symlink(repo / "AGENTS.md", claude_home / "CLAUDE.md", dry_run))
-
-    print("  settings.json:")
-    print("  " + symlink(repo / "claude" / "settings.json",
-                         claude_home / "settings.json", dry_run))
-
-    envs_src = repo / "environments"
-    if envs_src.exists():
-        print("  environments/:")
-        print("  " + symlink(envs_src, claude_home / "environments", dry_run))
-
-    hooks_src = repo / "claude" / "hooks"
-    if hooks_src.exists():
-        print("  hooks/:")
-        print("  " + symlink(hooks_src, claude_home / "hooks", dry_run))
-
-    print("  skills:")
-    install_skills(repo, skills_dir(home, "claude"), dry_run, indent="  ")
-
-
-def install_codex(repo, home, dry_run):
-    """Install Codex config: AGENTS.md, config.toml, and skills."""
-    codex_home = home / ".codex"
-
-    print("  AGENTS.md:")
-    print("  " + symlink(repo / "AGENTS.md", codex_home / "AGENTS.md", dry_run))
-
-    print("  config.toml:")
-    print("  " + symlink(repo / "codex" / "config.toml",
-                         codex_home / "config.toml", dry_run))
-
-    print("  skills:")
-    install_skills(repo, skills_dir(home, "codex"), dry_run, indent="  ")
-
-
-def remove_stale_symlinks(source_root, dst, dry_run, indent=""):
-    """Remove symlinks in dst that point into source_root but whose targets are gone."""
-    if not dst.is_dir():
-        return
-    stale = []
-    for entry in sorted(dst.iterdir()):
-        if not entry.is_symlink():
-            continue
-        target = entry.resolve()
-        try:
-            target.relative_to(source_root.resolve())
-        except ValueError:
-            continue
-        if not target.exists():
-            stale.append(entry)
-    if stale:
-        print(f"{indent}  Stale symlinks:")
-        for entry in stale:
-            if not dry_run:
-                entry.unlink()
-            print(f"{indent}    remove: {entry}")
-
-
-def find_skill_symlinks(repo, dst):
-    """Find symlinks in dst that point into repo's skills/."""
-    skills_src = repo / "skills"
-    if not dst.is_dir():
-        return []
-    found = []
-    for entry in sorted(dst.iterdir()):
-        if not entry.is_symlink():
-            continue
-        target = entry.resolve()
-        try:
-            target.relative_to(skills_src.resolve())
-        except ValueError:
-            continue
-        found.append(entry)
-    return found
-
-
-def find_repo_symlink(repo, path):
-    """Return path if it is a symlink pointing into repo, else None."""
-    if not path.is_symlink():
-        return None
-    target = path.resolve()
+def entry_info(path):
     try:
-        target.relative_to(repo.resolve())
-    except ValueError:
+        return path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
         return None
-    return path
 
 
-def remove_symlinks(entries, dry_run, indent="  "):
-    for entry in entries:
-        if not dry_run:
-            entry.unlink()
-        print(f"{indent}  {entry}")
+def is_redirect(info):
+    return info is not None and (
+        stat.S_ISLNK(info.st_mode) or
+        bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    )
 
 
-def uninstall_shared(repo, home, dry_run):
-    """Remove the canonical ~/.agents/AGENTS.md if it points into this repo."""
-    agents_md = home / ".agents" / "AGENTS.md"
-    found = find_repo_symlink(repo, agents_md)
-    if found:
-        print("  AGENTS.md (canonical):")
-        remove_symlinks([found], dry_run)
+def redirected(path):
+    return is_redirect(entry_info(path))
+
+
+def under(path, parent):
+    return path == parent or parent in path.parents
+
+
+def roots(scope):
+    if scope == "shared":
+        return [INSTRUCTIONS[scope]]
+    result = [INSTRUCTIONS[scope], SKILLS[scope]]
+    if scope == "claude":
+        result.extend((Path(".claude/hooks"), Path(".claude/environments")))
+    return result
+
+
+def check_record(scope, path):
+    if (scope not in INSTRUCTIONS or path.is_absolute() or path.drive
+            or ".." in path.parts or not any(under(path, root) for root in roots(scope))
+            or path in SKILLS.values()):
+        raise ValueError(f"Invalid installed path in {STATE_NAME}: {path}")
+
+
+def tracked_assets(repo, names):
+    trees = ["skills"]
+    if "claude" in names:
+        trees.extend(("claude/hooks", "environments"))
+    paths = subprocess.check_output(["git", "-C", repo, "ls-files", "-z", "--", *trees])
+    assets = []
+    for name in paths.split(b"\0"):
+        if not name:
+            continue
+        rel = Path(os.fsdecode(name))
+        source = repo / rel
+        if source.resolve() != source:
+            raise ValueError(f"Unexpected redirect in install source: {source}")
+        info = entry_info(source)
+        if info is not None and stat.S_ISREG(info.st_mode):
+            assets.append(rel)
+    return assets
+
+
+def desired_files(repo, profile, scope, assets):
+    files = {INSTRUCTIONS[scope]: repo / "profiles" / profile / "AGENTS.md"}
+    if scope == "shared":
+        return files
+    sources = {Path("skills"): SKILLS[scope]}
+    if scope == "claude":
+        sources.update({Path("claude/hooks"): Path(".claude/hooks"),
+                        Path("environments"): Path(".claude/environments")})
+    for source, root in sources.items():
+        for asset in assets:
+            if source not in asset.parents:
+                continue
+            relative = asset.relative_to(source)
+            if source == Path("skills") and len(relative.parts) < 2:
+                continue
+            for directory in reversed(relative.parents):
+                if directory.parts or source != Path("skills"):
+                    files[root / directory] = repo / source / directory
+            files[root / relative] = repo / asset
+    return files
+
+
+def installed_paths(db, scope):
+    result = {}
+    for name, kind in db.execute("SELECT path, kind FROM files WHERE scope = ?", (scope,)):
+        path = Path(name)
+        check_record(scope, path)
+        if kind not in ("file", "dir"):
+            raise ValueError(f"Invalid kind for {path} in {STATE_NAME}: {kind}")
+        result[path] = kind
+    return result
+
+
+def open_database(path, preview):
+    if redirected(path):
+        raise ValueError(f"Cannot use redirected installer database: {path}")
+    if preview:
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        if path.exists():
+            src = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+            try:
+                src.backup(db)
+            finally:
+                src.close()
     else:
-        print("  No canonical AGENTS.md symlink found.")
+        db = sqlite3.connect(path, isolation_level=None, timeout=30)
+    db.execute("CREATE TABLE IF NOT EXISTS files "
+               "(scope TEXT, path TEXT PRIMARY KEY, kind TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS profiles "
+               "(scope TEXT PRIMARY KEY, profile TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS staged "
+               "(scope TEXT, path TEXT PRIMARY KEY, token TEXT, operation TEXT)")
+    db.commit()
+    return db
 
 
-def uninstall_claude(repo, home, dry_run):
-    """Remove all symlinks in ~/.claude/ that point into this repo."""
-    claude_home = home / ".claude"
-    if not claude_home.is_dir():
-        print("  Nothing to uninstall (~/.claude does not exist).")
-        return
+class Installation:
+    def __init__(self, repo, home, db, dry_run):
+        self.repo = repo
+        self.home = home
+        self.db = db
+        self.dry_run = dry_run
+        self.removed = set()
+        self.created_dirs = set()
+        self.restored = {}
+        self.unlinked = Counter()
 
-    config_items = [
-        claude_home / "CLAUDE.md",
-        claude_home / "settings.json",
-        claude_home / "environments",
-        claude_home / "hooks",
-    ]
-    removed_config = []
-    for item in config_items:
-        found = find_repo_symlink(repo, item)
-        if found:
-            removed_config.append(found)
+    def physical_path(self, path):
+        if self.restored:
+            for ancestor in (path, *path.parents):
+                if ancestor in self.restored:
+                    return self.restored[ancestor] / path.relative_to(ancestor)
+        return path
 
-    removed_skills = find_skill_symlinks(repo, skills_dir(home, "claude"))
+    def info(self, path):
+        if self.removed and (path in self.removed or any(p in self.removed for p in path.parents)):
+            return None
+        return entry_info(self.physical_path(path))
 
-    if not removed_config and not removed_skills:
-        print("  No symlinks pointing into this repo found.")
-        return
+    def exists(self, path):
+        return self.info(path) is not None
 
-    if removed_config:
-        print("  config:")
-        remove_symlinks(removed_config, dry_run)
-    if removed_skills:
-        print("  skills:")
-        remove_symlinks(removed_skills, dry_run)
+    def nonempty(self, path):
+        if any(child.parent == path for child in self.restored):
+            return True
+        return any(self.exists(path / child.name) for child in self.physical_path(path).iterdir())
 
+    def note_unlink(self, info):
+        if info and stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+            self.unlinked[info.st_dev, info.st_ino] += 1
 
-def uninstall_codex(repo, home, dry_run):
-    """Remove all symlinks in ~/.codex/ and ~/.agents/skills/ that point into this repo."""
-    codex_home = home / ".codex"
-    removed_config = []
+    def blocked(self, path):
+        for parent in reversed(path.relative_to(self.home).parents):
+            ancestor = self.home / parent
+            if ancestor in self.created_dirs:
+                continue
+            info = self.info(ancestor)
+            if info and (is_redirect(info) or not stat.S_ISDIR(info.st_mode)):
+                return ancestor
+        return None
 
-    if codex_home.is_dir():
-        for item in (codex_home / "AGENTS.md", codex_home / "config.toml"):
-            found = find_repo_symlink(repo, item)
-            if found:
-                removed_config.append(found)
+    def legacy_sources(self, scope, uninstall=False):
+        items = {INSTRUCTIONS[scope]: [self.repo / "AGENTS.md", self.repo / "CLAUDE.md"]}
+        if scope == "claude":
+            items[Path(".claude/hooks")] = [self.repo / "claude/hooks", self.repo / "hooks"]
+            items[Path(".claude/environments")] = [self.repo / "environments"]
+        if scope in SKILLS:
+            root = self.home / SKILLS[scope]
+            if not self.blocked(root) and not redirected(root) and root.is_dir():
+                for entry in root.iterdir():
+                    target = link_target(entry)
+                    source = self.repo / "skills"
+                    if target and under(target, source) and (
+                        target == source / entry.name or uninstall or not target.exists()
+                    ):
+                        items[SKILLS[scope] / entry.name] = [target]
+        return items
 
-    dst = skills_dir(home, "codex")
-    removed_skills = find_skill_symlinks(repo, dst) if dst.is_dir() else []
+    def remove(self, path, directory=False, report=True):
+        if report:
+            print(f"  remove: {path}")
+        if self.dry_run:
+            self.note_unlink(self.info(path))
+            self.removed.add(path)
+        elif directory:
+            path.rmdir()
+        else:
+            path.unlink()
 
-    if not removed_config and not removed_skills:
-        print("  No symlinks pointing into this repo found.")
-        return
+    def drop_legacy_links(self, scope, uninstall):
+        for rel, sources in self.legacy_sources(scope, uninstall).items():
+            dest = self.home / rel
+            if not self.blocked(dest) and link_target(dest) in sources:
+                self.remove(dest)
 
-    if removed_config:
-        print("  config:")
-        remove_symlinks(removed_config, dry_run)
-    if removed_skills:
-        print("  skills:")
-        remove_symlinks(removed_skills, dry_run)
+    def remove_obsolete(self, scope, desired):
+        previous = installed_paths(self.db, scope)
+        for rel in sorted(previous, key=lambda p: (-len(p.parts), p)):
+            kind = previous[rel]
+            if rel in desired and kind == ("dir" if desired[rel].is_dir() else "file"):
+                continue
+            dest = self.home / rel
+            info = None if self.blocked(dest) else self.info(dest)
+            if info and not is_redirect(info):
+                file = kind == "file" and stat.S_ISREG(info.st_mode)
+                directory = kind == "dir" and stat.S_ISDIR(info.st_mode)
+                if file or (directory and not self.nonempty(dest)):
+                    if self.dry_run:
+                        self.remove(dest, directory=directory)
+                        self.db.execute("DELETE FROM files WHERE path = ?", (rel.as_posix(),))
+                    else:
+                        print(f"  remove: {dest}")
+                        token, temporary = self.start_staged(scope, rel, "remove")
+                        dest.replace(temporary)
+                        self.finish_staged(scope, rel, token, "remove")
+                    continue
+            self.db.execute("DELETE FROM files WHERE path = ?", (rel.as_posix(),))
 
+    def remember(self, scope, rel, kind):
+        self.db.execute("INSERT OR REPLACE INTO files (scope, path, kind) VALUES (?, ?, ?)",
+                        (scope, rel.as_posix(), kind))
 
-INSTALLERS = {"claude": install_claude, "codex": install_codex}
-UNINSTALLERS = {"claude": uninstall_claude, "codex": uninstall_codex}
+    def start_staged(self, scope, rel, operation):
+        token = uuid.uuid4().hex
+        self.db.execute("INSERT INTO staged VALUES (?, ?, ?, ?)",
+                        (scope, rel.as_posix(), token, operation))
+        return token, (self.home / rel).parent / f".agent-install-{token}"
+
+    def restore_directory(self, temporary, dest):
+        if self.exists(dest):
+            raise ValueError(f"Cannot restore nonempty {temporary}: {dest} is occupied")
+        print(f"  restore local files: {temporary} -> {dest}")
+        if self.dry_run:
+            self.restored[dest] = temporary
+            self.removed.add(temporary)
+        else:
+            temporary.rename(dest)
+
+    def finish_staged(self, scope, rel, token, operation):
+        check_record(scope, rel)
+        if uuid.UUID(hex=token).hex != token or operation not in ("copy", "remove"):
+            raise ValueError(f"Invalid staged copy in {STATE_NAME}: {rel}")
+        dest = self.home / rel
+        temporary = dest.parent / f".agent-install-{token}"
+        staged = None if self.blocked(dest) else self.info(temporary)
+        if staged:
+            if operation == "remove":
+                # The old entry is at the temporary name. Any replacement at
+                # the installed name belongs to whoever created it.
+                self.db.execute("DELETE FROM files WHERE path = ?", (rel.as_posix(),))
+            else:
+                published = self.info(dest)
+                if (stat.S_ISREG(staged.st_mode) and published and not is_redirect(published)
+                        and os.path.samestat(staged, published)):
+                    self.remember(scope, rel, "file")
+            if operation == "remove" and stat.S_ISDIR(staged.st_mode) and not is_redirect(staged):
+                if self.dry_run and self.nonempty(temporary):
+                    self.restore_directory(temporary, dest)
+                else:
+                    try:
+                        self.remove(temporary, directory=True, report=False)
+                    except OSError as error:
+                        if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                            raise
+                        self.restore_directory(temporary, dest)
+            elif stat.S_ISLNK(staged.st_mode) or stat.S_ISREG(staged.st_mode):
+                self.remove(temporary, report=False)
+        self.db.execute("DELETE FROM staged WHERE path = ?", (rel.as_posix(),))
+
+    def publish(self, scope, rel, source, owned):
+        dest = self.home / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        token, temporary = self.start_staged(scope, rel, "copy")
+        fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "wb") as output, source.open("rb") as original:
+            shutil.copyfileobj(original, output)
+            if os.name != "nt":
+                os.fchmod(output.fileno(), stat.S_IMODE(os.fstat(original.fileno()).st_mode))
+        if owned:
+            temporary.replace(dest)
+        else:
+            # Until ownership is recorded, the two names let a retry distinguish
+            # the published copy from a file another program created there.
+            try:
+                os.link(temporary, dest)
+            except FileExistsError:
+                print(f"  skip (existing path): {dest}")
+        self.finish_staged(scope, rel, token, "copy")
+
+    def copy(self, scope, desired):
+        owned = installed_paths(self.db, scope)
+        for rel, source in desired.items():
+            dest = self.home / rel
+            blocker = self.blocked(dest)
+            if blocker:
+                print(f"  skip (blocked by {blocker}): {dest}")
+                continue
+            info = self.info(dest)
+            if source.is_dir():
+                if info and (is_redirect(info) or not stat.S_ISDIR(info.st_mode)):
+                    print(f"  skip (existing path): {dest}")
+                elif info is None:
+                    print(f"  mkdir: {dest}")
+                    if self.dry_run:
+                        self.created_dirs.add(dest)
+                    else:
+                        try:
+                            dest.mkdir(parents=True)
+                        except FileExistsError:
+                            print(f"  skip (existing path): {dest}")
+                        else:
+                            self.remember(scope, rel, "dir")
+                continue
+            if info and (rel not in owned or is_redirect(info) or not stat.S_ISREG(info.st_mode)):
+                print(f"  skip (existing path): {dest}")
+                continue
+            if info:
+                same_mode = os.name == "nt" or info.st_mode == source.stat().st_mode
+                links = info.st_nlink - self.unlinked[info.st_dev, info.st_ino]
+                if same_mode and links == 1 and filecmp.cmp(source, self.physical_path(dest), shallow=False):
+                    print(f"  up to date: {dest}")
+                    continue
+            print(f"  copy: {source} -> {dest}")
+            if self.dry_run:
+                self.note_unlink(info)
+            else:
+                self.publish(scope, rel, source, rel in owned)
+
+    def settings(self, name, uninstall):
+        rel = SETTINGS[name]
+        dest = self.home / rel
+        source = self.repo / name / rel.name
+        if self.blocked(dest):
+            print(f"  skip (blocked settings path): {dest}")
+            return
+        target = link_target(dest)
+        if uninstall:
+            if target in {source, self.repo / rel.name}:
+                self.remove(dest)
+        elif target == source:
+            print(f"  already linked: {dest}")
+        elif not target and self.exists(dest):
+            print(f"  skip (existing path): {dest}")
+        else:
+            print(f"  link: {dest} -> {source}")
+            if not self.dry_run:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if target:
+                    dest.unlink()
+                dest.symlink_to(source)
+
+    def legacy_install(self, name):
+        sources = self.legacy_sources(name)
+        settings = SETTINGS[name]
+        sources[settings] = [self.repo / name / settings.name, self.repo / settings.name]
+        for rel, targets in sources.items():
+            dest = self.home / rel
+            if not self.blocked(dest) and link_target(dest) in targets:
+                return True
+        return False
+
+    def check_selection(self, names, args):
+        for name in SETTINGS:
+            if name in names:
+                continue
+            row = self.db.execute("SELECT profile FROM profiles WHERE scope = ?", (name,)).fetchone()
+            if row:
+                profile = row[0]
+                if profile is not None and profile not in PROFILES:
+                    raise ValueError(f"Invalid installed profile in {STATE_NAME}: {profile}")
+            elif self.legacy_install(name):
+                profile = "pony"
+            else:
+                continue
+            if not args.uninstall and profile != args.profile:
+                raise ValueError("To switch or recover profiles, select both installed harnesses "
+                                 "with --claude --codex.")
+            return True
+        return False
+
+    def run(self, names, args):
+        has_peer = self.check_selection(names, args)
+        scopes = list(names)
+        if not args.uninstall:
+            scopes.insert(0, "shared")
+        elif not has_peer:
+            scopes.append("shared")
+        assets = [] if args.uninstall else tracked_assets(self.repo, names)
+        layouts = {}
+        for scope in scopes:
+            desired = {} if args.uninstall else desired_files(self.repo, args.profile, scope, assets)
+            if desired and not desired[INSTRUCTIONS[scope]].is_file():
+                raise ValueError(f"Missing instruction file: {desired[INSTRUCTIONS[scope]]}")
+            if desired and scope in SETTINGS:
+                settings = self.repo / scope / SETTINGS[scope].name
+                if not settings.is_file():
+                    raise ValueError(f"Missing settings file: {settings}")
+            layouts[scope] = desired
+        if not args.uninstall:
+            # A crash can leave the three instruction copies on different
+            # profiles. A targeted retry must include any unfinished peer.
+            with self.db:
+                self.db.execute("BEGIN")
+                self.db.executemany(
+                    "INSERT INTO profiles VALUES (?, NULL) "
+                    "ON CONFLICT(scope) DO UPDATE SET profile = NULL WHERE profile IS NOT ?",
+                    [(name, args.profile) for name in names],
+                )
+        for scope, desired in layouts.items():
+            staged = self.db.execute(
+                "SELECT path, token, operation FROM staged WHERE scope = ?", (scope,)
+            ).fetchall()
+            for path, token, operation in staged:
+                self.finish_staged(scope, Path(path), token, operation)
+            print(f"{scope}:")
+            self.drop_legacy_links(scope, args.uninstall)
+            self.remove_obsolete(scope, desired)
+            if not args.uninstall:
+                self.copy(scope, desired)
+            if scope in SETTINGS:
+                self.settings(scope, args.uninstall)
+                settings = self.home / SETTINGS[scope]
+                linked = not self.blocked(settings) and link_target(settings) == (
+                    self.repo / scope / settings.name
+                )
+                if args.uninstall or not (linked or installed_paths(self.db, scope)):
+                    self.db.execute("DELETE FROM profiles WHERE scope = ?", (scope,))
+                else:
+                    self.db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)",
+                                    (scope, args.profile))
 
 
 def main():
-    args = sys.argv[1:]
-    if "-h" in args or "--help" in args:
-        print(__doc__.strip())
-        sys.exit(0)
-
-    known = {"--dry-run", "--uninstall", "--claude", "--codex"}
-    unknown = [arg for arg in args if arg not in known]
-    if unknown:
-        print(f"Unknown option(s): {' '.join(unknown)}")
-        print("Run with --help for usage.")
-        sys.exit(2)
-
-    dry_run = "--dry-run" in args
-    do_uninstall = "--uninstall" in args
-
-    if dry_run:
-        print("=== DRY RUN (no changes will be made) ===\n")
-
-    repo = repo_dir()
-    home = Path.home()
-    targets = selected_harnesses(args, home)
-
-    if not targets:
-        print("No supported harness detected (looked for ~/.claude, ~/.codex, "
-              "~/.agents).")
-        if do_uninstall:
-            print("Pass --claude and/or --codex to uninstall from a specific "
-                  "harness.")
-        else:
-            print("Pass --claude and/or --codex to install anyway.")
+    args = arguments()
+    home = Path.home().resolve()
+    repo = Path(__file__).resolve().parent
+    names = [name for name in SETTINGS if getattr(args, name)]
+    if not names:
+        names = [name for name in SETTINGS if (home / f".{name}").is_dir()
+                 or (name == "codex" and (home / ".agents").is_dir())]
+    if not names:
+        print("No supported harness detected. Pass --claude and/or --codex to select one.")
         return
-
-    print("Shared:")
-    if do_uninstall:
-        uninstall_shared(repo, home, dry_run)
-    else:
-        install_shared(repo, home, dry_run)
-    print()
-
-    for name in targets:
-        print(f"{HARNESSES[name]['label']}:")
-        if do_uninstall:
-            UNINSTALLERS[name](repo, home, dry_run)
-        else:
-            INSTALLERS[name](repo, home, dry_run)
-        print()
-
-    if dry_run:
-        print("=== DRY RUN complete (no changes were made) ===")
-    else:
-        print("Done.")
+    if args.dry_run:
+        print("DRY RUN (no changes will be made)")
+    path = home / STATE_NAME
+    # Rejecting a profile switch must leave a legacy-only install untouched.
+    if not path.exists() and not args.dry_run:
+        preview = open_database(path, preview=True)
+        try:
+            current = Installation(repo, home, preview, True)
+            current.check_selection(names, args)
+        finally:
+            preview.close()
+    db = open_database(path, args.dry_run)
+    try:
+        Installation(repo, home, db, args.dry_run).run(names, args)
+    finally:
+        db.close()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

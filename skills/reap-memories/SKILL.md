@@ -26,19 +26,19 @@ This skill has external side effects — it opens PRs — so it is human-initiat
 4. **Propose a home** for each survivor — see "Where a survivor goes" below.
 5. **Check it isn't already said.** Read the current content of the proposed target (the relevant instruction file or skill). If the fact is already there, discard it — or, if the survivor sharpens what's there, fold it into the existing rule rather than adding a near-duplicate. Minting a second rule that says almost the same thing is the drift problem in a new form; this step is most of the work.
 6. **Decide each survivor with Sean, one at a time.** Present the fact, its origin, and the proposed home. This is you and Sean deciding together — not an ensemble review. Each survivor ends as **promote** or **discard**; there is no holding one for later.
-7. **Promote by PR.** For each accepted promotion, make the change in the target repo on a branch (never main), following that repo's conventions — including its changelog if it has one (ponylang/llm-skills does and needs `/pony-release-notes`; seantallen/llm-skills does not). Write the PR in Sean's voice (`/seans-voice`, `/review-for-seans-voice`). One PR per promotion, or one per target repo — Sean chooses per run.
+7. **Promote by PR.** For each accepted promotion, make the change in the target repo on a branch (never main), following that repo's conventions — including its changelog if it has one (ponylang/llm-skills does and needs `/pony-release-notes`; SeanTAllen/claude does not). Write the PR in Sean's voice (`/seans-voice`, `/review-for-seans-voice`). One PR per promotion, or one per target repo — Sean chooses per run.
 8. **Clean out.** Once a promotion's content is safe in a PR branch (git preserves it — don't wait for merge), delete its inbox file. Delete the files of discarded memories too. When every memory is promoted or discarded, the reap is done.
 
 ## Where a survivor goes
 
 Route by what the fact is about, and lean on the existing routing conventions rather than reinventing them:
 
-- **A general working habit, preference, or correction of Sean's** → his global AGENTS.md, or a new/existing personal skill → **seantallen/llm-skills**.
+- **A general working habit, preference, or correction of Sean's** → **SeanTAllen/claude**. Propose `profiles/pony/AGENTS.md`, `profiles/antithesis/AGENTS.md`, or a personal skill in `skills/`. If the rule belongs in both profiles, update both instruction files in the same PR.
 - **A Pony language, stdlib, or tooling fact, or a Pony workflow rule** → the right pony skill → **ponylang/llm-skills**. Use the `pony-skills` routing index to pick the skill.
 - **A fact specific to one project** → that project's instruction file (`CLAUDE.md` or `AGENTS.md`). Use `pony-agents-md` for what belongs there versus what doesn't.
 - **Something substantial and standalone** → a new skill in whichever repo owns it.
 
-`pony-agents-md` is language-agnostic and governs the project instruction file decision for any project. `pony-skills` is Pony-specific and only matters for Pony-destined promotions. Both are installed in `~/.agents/skills`, so they load in any session; this skill assumes they're present. If the pony index is ever absent, the global-versus-project routing above still works through the language-agnostic `pony-agents-md`.
+`pony-agents-md` is language-agnostic and governs the project instruction file decision for any project. `pony-skills` is Pony-specific and only matters for Pony-destined promotions. Both come from ponylang/llm-skills and are installed separately from the personal skills. If the pony index is ever absent, the global-versus-project routing above still works through the language-agnostic `pony-agents-md`.
 
 ## What reaping does not do
 
