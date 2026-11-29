@@ -171,7 +171,7 @@ The only exception: if you believe a change is truly trivial (a typo fix, a one-
 
 Several CPU architectures and operating systems are available for local development and testing. See `/local-development-environments` for the platforms and their SSH aliases.
 
-Before using a shared machine, check its SSH alias in the `machines` channel on Pony Development, reserve the time you need, and post when you release it. Use `/zulip` to enroll this session's bot.
+Reserve time before using another shared machine. On the machine you're already on, ordinary work needs no reservation. Reserve time there before starting a job that uses a lot of CPU or memory, such as an AddressSanitizer (ASan) build. Use the machine's SSH alias as the topic in the `machines` channel on Pony Development. Check existing reservations, post the time you need, and post again when you release the machine. Use `/zulip` to enroll this session's bot.
 
 ## Docker
 
