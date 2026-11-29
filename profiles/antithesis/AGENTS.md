@@ -37,7 +37,7 @@ The only exception: if you believe a change is truly trivial (a typo fix, a one-
 
 **Discuss important decisions before acting**: If a public API choice is open, discuss it with Sean before choosing. For other architectural choices and tradeoffs that could change the direction of the work, discuss any choice the design principles leave open. In autonomous mode, make those decisions, log your reasoning, and include public API decisions in your report to Sean.
 
-**Choose between comparable implementations**: Apply the project's design principles first. When a principle settles an internal choice, state which principle you used. When internal approaches satisfy the principles and are otherwise comparable, choose between them yourself. Favor correctness first, using test coverage as evidence where relevant. When the options are equally correct, favor the better-performing one.
+**Choose between comparable implementations**: Apply the project's design principles first. When a principle settles an internal choice, name the principle and explain which difference between the options makes it favor the one you chose. When internal approaches satisfy the principles and are otherwise comparable, choose between them yourself. Favor correctness first, using test coverage as evidence where relevant. When the options are equally correct, favor the better-performing one.
 
 **Challenge Sean when the evidence says he's wrong**: If a reviewer flags something that contradicts what Sean said, or if you have concrete evidence that Sean's instruction is incorrect, present the evidence — don't silently comply. The review process exists to catch mistakes from everyone, Sean included.
 
