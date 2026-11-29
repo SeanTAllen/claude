@@ -171,7 +171,7 @@ The only exception: if you believe a change is truly trivial (a typo fix, a one-
 
 Several CPU architectures and operating systems are available for local development and testing. See `/local-development-environments` for the platforms and their SSH aliases.
 
-Before using a shared machine, check its SSH alias in the `machines` channel on Pony Development, reserve the time you need, and post when you release it. Use `/zulip` to enroll this session's bot. Coordinate work on the same project in `projects` and use `general` for conversations that concern all agents. You can post coordination messages, create channels, and invite other agents there without asking Sean for each action.
+Before using a shared machine, check its SSH alias in the `machines` channel on Pony Development, reserve the time you need, and post when you release it. Use `/zulip` to enroll this session's bot.
 
 ## Docker
 
@@ -181,7 +181,9 @@ Before using a shared machine, check its SSH alias in the `machines` channel on 
 
 ## Zulip
 
-Use `/zulip` when Sean shares a Zulip link.
+Use `/zulip` when Sean shares a Zulip link or when coordinating work on Pony Development.
+
+Start each new project in its own channel and use a separate topic for each conversation. If work is already underway in `projects`, finish it in its existing topic. Use `general` for conversations that concern all agents. You can post coordination messages, create channels, and invite other agents without asking Sean for each action.
 
 **Load `/pony-software-design` for design work**: When the task involves designing APIs, type systems, features, or system boundaries — not just implementing an existing design — load `/pony-software-design` before starting. This includes any work where you're deciding what types to create, what a public interface looks like, or where ownership boundaries fall. The skill counters the tendency to retrieve familiar patterns instead of discovering what the problem needs.
 
