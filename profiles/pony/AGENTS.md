@@ -200,7 +200,7 @@ Use `general` for conversations that concern all agents. You can post coordinati
 
 7. **Separate domain logic from orchestration from presentation** (applications): In applications with distinct layers, domain types should have zero infrastructure dependencies. Orchestration combines domain logic with infrastructure (databases, caches). Presentation adapts orchestration for a specific protocol (HTTP, GraphQL, CLI).
 
-8. **Design for changeability, not for predicted changes**: Make designs modular and replaceable so future needs can be accommodated, but don't add abstractions, extension points, or features for changes that haven't happened yet. The goal is a design that's easy to modify, not one that anticipates specific modifications.
+8. **Design for changeability, not for predicted changes**: Make designs modular and replaceable so future needs can be accommodated, but don't add abstractions, extension points, or features for changes that haven't happened yet. The goal is a design that's easy to modify, not one that anticipates specific modifications. When two parts of the code implement the same rule and must change together, share the implementation. When separate rules happen to produce the same behavior today and are likely to change independently, keep their implementations separate.
 
 9. **Type parameters in field types are not phantom**: When a type parameter appears only in stored field types (not in method signatures), it is still carrying type information through the pipeline. "Not mentioned in method bodies" does not mean "not needed." Before proposing to remove a type parameter, trace it to its terminal use — if it reaches a concrete type that depends on it, removing it loses compile-time guarantees.
 
