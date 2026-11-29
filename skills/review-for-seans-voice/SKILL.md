@@ -6,13 +6,7 @@ disable-model-invocation: false
 
 # Review for Sean's Voice
 
-The review that applies `seans-voice` to a draft. It does not replace `seans-voice`
-— it reads it. `seans-voice` is the rulebook (what the voice is); this skill is the
-machine that checks a draft against the rulebook and the craft rules with fresh,
-decorrelated eyes.
-
-A skill's own built-in review is the **floor**. For any prose in Sean's voice, this
-runs **on top** of whatever review the drafting skill specifies.
+This review supplements the form’s own review. Give reviewers the project instructions that apply to the draft, such as a commit subject format. For other styles, use the review instructions in `/writing-handoff`.
 
 This skill has **no dependency on any ponylang/pony skill** — Sean writes personal
 prose that must load only Sean-world skills. All the ensemble mechanics it needs are
@@ -20,15 +14,13 @@ inlined below; nothing is loaded from `pony-ensemble` / `pony-synthesize`.
 
 ## When to run
 
-After a draft of prose in Sean's voice exists, before it ships. Artifacts:
+If you selected Sean's voice for public text under `/writing-handoff`, run this review before publication. Review just that passage when it is part of a larger document, such as a signed introduction to a README. Other examples include:
 
 - Blog posts — personal (seantallen.com) and LWIP / ponylang.
-- GitHub discussions and issues written in Sean's voice.
+- GitHub discussions, discussion comments and issue bodies.
 - Commit messages.
 - PR comments and PR descriptions.
-
-Not for: release notes / CHANGELOG entries, READMEs, or other templated/structured
-docs — those have their own skills and aren't voice prose.
+- Public announcements.
 
 ## Two rulebooks this skill reads
 
@@ -72,24 +64,17 @@ narrative, and orientation personas work from the draft and their rulebook):
 | LWIP | the rotated issue + all its comments; linked prior LWIP/blog posts; release notes (`gh release view`) |
 | personal / feature blog post | linked posts; release notes / `gh release view`; the originating discussion or issue |
 | GitHub discussion / issue | the related issues/PRs and any doc it responds to |
+| standalone announcement | the decision record, event details or release notes for what Sean is announcing |
 | commit message | the diff (`git show` / `git diff`) |
 | PR comment / PR description | the diff + the thread or review it answers |
 
-Unvetted sources (GitHub issues, discussions) are LLM-written and are **not** voice
-references — pull facts and meaning from them, never their wording. (See
-`seans-voice` "ask before voice source.")
+Use unvetted issues and discussions for facts. Choose examples of Sean's wording from sources he has vetted for voice (see `seans-voice`, "ask before voice source").
 
 ## Mechanical pre-check (scripted, not an agent)
 
-Run before spawning personas; feed results to synthesis. What applies depends on the
-artifact:
+Check that each link points to what its text describes. For prose in a website repository with a cspell configuration and a buildable site, run cspell on the file and build the site (for example, `mkdocs build --strict`). These checks apply in every voice.
 
-- **Everywhere:** em-dash count (flag heavy use), and link-target sanity (does each
-  link's text match what it points at?).
-- **Website-repo prose only** (post lives in a repo with a cspell config and a buildable
-  site): cspell over the file, and the project build (e.g. `mkdocs build --strict`).
-- **Commit messages / PR text / GitHub issues & discussions:** em-dash + link sanity
-  only; no cspell/build.
+For Sean's voice, also count em dashes and flag heavy use. For another project voice, follow its punctuation rules. When running the full review, complete these checks before spawning personas and include the results in synthesis.
 
 ## Full process
 

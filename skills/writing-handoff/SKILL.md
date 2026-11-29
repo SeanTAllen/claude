@@ -65,54 +65,18 @@ wired in — across the handoff, the content gate, the check, and every correcti
    later step shows the design was wrong, the context-holder reopens step
    1 with Sean rather than patching it downstream (see Guardrails).
 
-2. **Write it — a fresh writer.** Spawn a fresh-context sub-agent, using `claude-opus-4-6` if the session uses an Anthropic model, otherwise your most capable available model. Give it the
-   locked draft, the rulebook for the form (below), and, for voice forms, two or
-   three of Sean's real posts for calibration. It has no accumulated context, so it
-   has to make the words carry the meaning; it can't lean on a backstory it doesn't
-   have. Let it reshape for plainness and flow — that latitude is what produces a
-   clear draft — but bind it hard: distort no fact and invent nothing. Omitting a
-   fact is editorial judgment, not a violation — the material shapes what the
-   writer says, but not every fact needs to appear explicitly. It returns the
-   rewritten draft to the context-holder; it takes no external action.
+2. **Write it — a fresh writer.** Spawn a fresh-context sub-agent, using `claude-opus-4-6` if the session uses an Anthropic model, otherwise your most capable available model. Give it the locked draft, the project's applicable style instructions, and the rulebooks below. For long-form writing in Sean's voice, include two or three of Sean's real posts for calibration. The writer has no accumulated context, so the words must carry the meaning. Let it reshape for plainness and flow — that latitude is what produces a clear draft — but bind it hard: distort no fact and invent nothing. Omitting a fact is editorial judgment, not a violation — the material shapes what the writer says, but not every fact needs to appear explicitly. It returns the rewritten draft to the context-holder; it takes no external action.
 
-3. **Check the result — the context-holder.** For a **voice form**, run
-   `/review-for-seans-voice` on the fresh draft. It is the full voice-and-craft
-   ensemble, and it does two jobs at once: its content-honesty and accuracy lenses
-   are the fidelity check (did the draft distort any fact or invent something
-   the material doesn't support), and its other lenses — voice, agency,
-   narrative, orientation,
-   tightness — catch the register drift and anthropomorphizing a fresh writer can
-   introduce. For a **plain form** taken through the full handoff, run a lighter
-   fidelity check by hand: did the draft keep the fact and describe the code
-   correctly. Either way, the context-holder is the right judge of fidelity —
-   it knows the ground truth — and the wrong judge of whether the prose reads
-   plainly, for the same reason it couldn't write plainly. When the check finds a
-   distorted or invented fact, correct the locked draft and give it to a fresh
-   writer to re-write the passage — not the writer who wrote it, and not as a
-   patch. A resumed writer wedges the fact into the prose it already has; an agent
-   patches where a human would reconsider, and a patch reads as bolted on. A fresh
-   writer, handed the corrected draft and the fixed prose around the passage,
-   writes it whole, with the reshape latitude of step 2 intact. Still don't rewrite
-   the wording yourself, or you compress the plainness right back out. If the
-   re-write turns up a new problem, that is another round: a fresh writer, then
-   check again.
+3. **Check the result — the context-holder.** For public writing in Sean's voice, run `/review-for-seans-voice` on the draft in addition to the form's own review. Give the reviewers the project style instructions you gave the writer. Follow the voice review’s mode selection for the length of the draft. If the project specifies another voice, use its rules, examples and review. Keep the form's applicable content, factual and mechanical checks. For other prose taken through the full handoff, check the selected style and fidelity to the source by hand. In each case, the context-holder is the right judge of fidelity — it knows the ground truth — and the wrong judge of whether the prose reads plainly, for the same reason it couldn't write plainly. When the check finds a distorted or invented fact, correct the locked draft and give it to a fresh writer to re-write the passage — not the writer who wrote it, and not as a patch. A resumed writer wedges the fact into the prose it already has; an agent patches where a human would reconsider, and a patch reads as bolted on. A fresh writer, handed the corrected draft and the fixed prose around the passage, writes it whole, with the reshape latitude of step 2 intact. Still don't rewrite the wording yourself, or you compress the plainness right back out. If the re-write turns up a new problem, that is another round: a fresh writer, then check again.
 
 ## Routing: the rulebooks and the order they load
 
-The rulebook depends on the form. Hand the writer the matching one:
+Follow the project's writing style wherever it applies, including conventions for a specific form such as a commit subject. Use the following defaults for the choices the project leaves open.
 
-- **Voice forms** — blog posts, LWIP, discussions, issues, PR descriptions, commit
-  messages, announcements: `how-to-write` for the process, `seans-voice` for the
-  sound, and the form skill where there is one (`/blog-post`, `/sean-lwip`). These
-  read like Sean.
-- **Plain forms** — comments, docstrings, release notes, READMEs: `pony-prose`, plus
-  `pony-comments` for comments and docstrings. These only have to be plain; there is
-  no voice and no narrative.
+- For public writing attributed to Sean, use `how-to-write`, then the form skill if one applies (such as `blog-post` or `sean-lwip`). Load `seans-voice` for the wording unless the project specifies a different voice. Public writing includes blog posts, LWIP, GitHub issue bodies, discussions and discussion comments, commit messages, PR descriptions and comments, and announcements. Skip `pony-prose` when writing in Sean's voice.
+- For all other new prose, use ASD-STE100 Simplified Technical English. Write one idea per sentence. Use the active voice and, when accurate, the present tense. Use each technical term in one sense. Use the same term for the same thing throughout. For code comments, docstrings, release notes and READMEs, load `pony-prose` alongside the form skill. For code comments and docstrings, also load `pony-comments`.
 
-For a voice form the writer loads `how-to-write` first, then the form skill, then
-`seans-voice` for the sound (from the plain-writing step of `how-to-write` on).
-`review-for-seans-voice` is not the writer's to load; it runs in the check step
-above, on the returned draft.
+For the public forms listed above, verify the draft’s claims against the sources and run the applicable checks in [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent).
 
 ## Scale it
 
@@ -121,14 +85,7 @@ substantial prose: a blog post, an LWIP entry, a discussion, a long issue, a PR
 description. On a one-line commit subject, a short PR comment, or a docstring, it is
 pure overhead, and slow.
 
-So above a couple of paragraphs, run the full handoff. Below it, the context-holder
-writes the draft, then does a **fresh-reader pass on its own draft**: read it as if
-you have only the words, not the backstory, and rewrite anything that is clear
-only because you know what it means. For a short voice form, `/review-for-seans-voice`
-still runs, but on its own cheap inline path rather than the full ensemble. Same
-principle throughout — fresh eyes beat the curse of knowledge — at a cost that fits
-the size, which is how `/review-for-seans-voice` already scales (full ensemble over
-two paragraphs, cheap inline pass under).
+For more than two paragraphs, run the full handoff. For two paragraphs or fewer, the context-holder writes the draft and does a **fresh-reader pass**. Read it with only the information the reader will have. Rewrite anything that needs more context. Check the wording against the selected style, including any applicable project conventions. For prose that defaults to Simplified Technical English, check the rules under Routing. If the selected voice is Sean's, run `/review-for-seans-voice`.
 
 ## Guardrails
 

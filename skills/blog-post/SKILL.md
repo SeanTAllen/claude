@@ -1,30 +1,18 @@
 ---
 name: blog-post
-description: Draft a blog post on Sean's behalf. Covers announcement posts, feature posts, architecture walkthroughs, and essays. Not for Last Week in Pony — use /lwip for those.
+description: Draft a blog post on Sean's behalf. Covers announcement posts, feature posts, architecture walkthroughs, and essays. Not for Last Week in Pony — use /sean-lwip for those.
 disable-model-invocation: false
 ---
 
-Draft a blog post on Sean's behalf. Use this for library release
-announcements, feature posts, architecture walkthroughs, and essays.
-For Last Week in Pony posts, use `/lwip` instead.
+Draft a blog post on Sean's behalf. Use this for library release announcements, feature posts, architecture walkthroughs, and essays. For Last Week in Pony posts, use `/sean-lwip` instead.
 
 ## Process foundation
 
-Load `/how-to-write` first. It is the process under every form of
-writing: outline the narrative, write it plain, examine the structure on
-the real draft, give the important parts weight, then add flourish last,
-on top of the plain and never in place of it. This skill is the
-blog-post form on that process. The workflow steps below are that
-process run for a post, and the principles are the blog-specific
-concerns that ride on top of it.
+Load `/how-to-write` first. Outline the narrative, write it plain, examine the structure on the real draft, give the important parts weight, then add flourish last, on top of the plain and never in place of it. This skill is the blog-post form on that process. The workflow steps below are that process run for a post, and the principles are the blog-specific concerns that ride on top of it.
 
 ## Voice foundation
 
-Load `/seans-voice` before writing. It has the core voice principles:
-first person, flowing narrative, hyperbolic in *how* things are said and
-factual in *what*, no AI tells, em dash frugality, varied sentence
-length. Everything below adds to those rules for blog-post-specific
-concerns.
+Use the Routing section of `/writing-handoff` to select the style for the post. Use that style and its references for calibration, drafting, self-audit and review.
 
 ## The core principle
 
@@ -189,10 +177,7 @@ invitation. The door is open.
 
 ## First person when you're the maintainer
 
-When Sean is the maintainer of the software being written about, the
-post should own the decisions. "I didn't touch it for a couple years"
-beats "it didn't receive updates." Passive voice hides the agent; Sean
-is not hiding, so the post shouldn't either.
+When Sean writes in his own voice about software he maintains, use the first person for his decisions. "I didn't touch it for a couple years" beats "it didn't receive updates." Passive voice hides the agent; Sean is not hiding, so the post shouldn't either.
 
 ## Don't offload context
 
@@ -245,11 +230,7 @@ to say; voice and craft slip because they compete with content for the same
 budget. The audit recovers them with focused passes, each reading the whole
 draft for one thing with nothing else to weigh.
 
-Start with the **seans-voice self-review** — the single-anti-pattern passes
-described in `/seans-voice`. That covers the voice failures:
-anthropomorphizing, unclear antecedents, rushing past a concept the reader
-doesn't yet hold, inflated claims, AI tells. Produce concrete evidence for
-each, not "I considered it."
+Start with a pass against the selected style. Follow its self-review instructions where it has them, and give concrete evidence from the draft for each check.
 
 Then the passes specific to a blog post, the same way — one focus each:
 
@@ -274,26 +255,11 @@ audit was skipped or rushed.
 
 ## Review pass
 
-Beyond the standard `principle-review` pipeline, a blog post gets the
-voice/craft review before the PR. Run `review-for-seans-voice` (full mode — a
-post is always more than two paragraphs). It runs the voice, narrative,
-reader-orientation, tightness, and content-honesty lenses as parallel
-fresh-context personas — plus a conditional accuracy lens when the post has
-code or technical claims — checks the draft against `seans-voice` and the
-craft rules with the post's source bundle (linked posts, release notes, the
-originating issue/discussion) in hand, and returns Fix items (apply them) and
-Park items (surface for Sean). This replaces both the older hand-rolled voice
-and narrative passes and the separate `pony-docs-review` accuracy pass: the
-voice and narrative checks are now two of its lenses, and the technical
-accuracy check is its conditional accuracy lens — all run together against a
-maintained rulebook rather than re-described each time.
+After `principle-review`, follow the handoff’s review instructions for the selected style. Check the post’s claims against its sources, including linked posts, release notes and the originating issue or discussion. Run the applicable checks in [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent).
 
 ## Workflow steps
 
-1. **Calibrate on voice.** Read 2-3 recent posts on the target blog
-   and 2-3 posts from Sean's personal blog at
-   `~/code/seantallen/seantallen.com/content/posts/`. Load
-   `/seans-voice`.
+1. **Read examples.** Read two or three recent posts on the target blog for format and structure. For voice calibration, follow the selected style’s instructions and use the examples it designates.
 
 2. **Research the topic.** For a release announcement: read the
    release notes in full (`gh release view`), the README, and the
@@ -326,11 +292,7 @@ maintained rulebook rather than re-described each time.
    just the prose. If the outline's structure is wrong, go back to
    step 4 rather than patching forward.
 
-9. **Voice/craft review.** Run `review-for-seans-voice` (the pass
-   described above). Apply the Fix findings; surface the Park findings
-   for Sean. For a post with code or technical claims, its conditional
-   accuracy lens verifies them against the source — the technical-accuracy
-   check the old separate docs-review pass used to provide now lives here.
+9. **Voice/craft review.** Follow “Review pass” above. Apply the Fix findings and surface the Park findings for Sean.
 
 10. **Build verification.** Run whatever the project requires to
     verify the post renders (the project instruction file has the specifics).

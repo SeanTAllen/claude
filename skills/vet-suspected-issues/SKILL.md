@@ -69,10 +69,10 @@ Lock down each suspected issue. Default to the lightweight path; escalate when o
    - **Needs more information** — dig until you can confirm or discard.
 2. **Debug it.** Carry on through `/pony-debug`, as far as the fix, without writing one. That gives you the cause and every place it reaches. A premature issue describes one symptom; this is what finds the whole shape, and it is what stops issues from missing points.
 3. **Check for duplicates.** Search the existing issues so you do not file one that is already there.
-4. **Draft the issue** under the existing conventions in the active profile and the project. Follow "An issue body is the issue, nothing else" in the global instruction file. Load `/how-to-write` for the writing.
+4. **Draft the issue** under the existing conventions in the active profile and the project. Follow "An issue body is the issue, nothing else" in the global instruction file. Use `/writing-handoff` to select the style and `/how-to-write` to draft the issue.
 5. **Review the draft on two axes.**
    - **Correctness and completeness** — a fresh-context reviewer checks that the claim holds, the scope is right, and nothing is missing. This is the direct fix for issues that miss points.
-   - **Voice and craft** — run `/review-for-seans-voice` over it; it scales to size (cheap on a short issue, an ensemble on a long one).
+   - **Voice and craft** — follow the handoff’s review instructions for the selected style. Check the issue’s structure and any project issue conventions. Run the applicable checks in [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent).
 6. **File it.** When the profile or project calls for an issue type and the repository supports types, use `/graphql-bash` to set it.
 
 **Escalate** from the lightweight path to a heavier ensemble review when a suspected issue turns out to be a pattern across the codebase or a design problem rather than a single bug — `/pony-code-review` for code, `/pony-software-design` for a design problem.
