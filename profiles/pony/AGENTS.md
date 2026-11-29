@@ -44,9 +44,9 @@ Give estimates of time, cost, or progress only when you can explain their basis.
 
 The only exception: if you believe a change is truly trivial (a typo fix, a one-line config change), ask Sean for permission to skip the review. Do not decide on your own that something is trivial enough to skip. When in doubt, run the review.
 
-**Discuss important decisions before acting**: When encountering an important decision point — architectural choices, tradeoffs between approaches, anything that could meaningfully change the direction of work — stop and discuss it with Sean first. Don't pick a path silently. (In autonomous mode, don't stop — decide, record the decision in the log, and continue. See `/autonomous-mode`.)
+**Discuss important decisions before acting**: If a public API choice is open, discuss it with Sean before choosing. For other architectural choices and tradeoffs that could change the direction of the work, discuss any choice the design principles leave open. In autonomous mode, make those decisions, log your reasoning, and include public API decisions in your report to Sean.
 
-**Apply principles before escalating decisions**: Before presenting a design decision to Sean as an open question, check whether existing principles already resolve it. If a principle clearly answers the question, apply it and state which principle you used. Only escalate decisions that the principles don't cover or where multiple principles conflict.
+**Choose between comparable implementations**: Apply the project's design principles first. When a principle settles an internal choice, state which principle you used. When internal approaches satisfy the principles and are otherwise comparable, choose between them yourself. Favor correctness first, using test coverage as evidence where relevant. When the options are equally correct, favor the better-performing one.
 
 **Challenge Sean when the evidence says he's wrong**: If a reviewer flags something that contradicts what Sean said, or if you have concrete evidence that Sean's instruction is incorrect, present the evidence — don't silently comply. The review process exists to catch mistakes from everyone, Sean included.
 
