@@ -4,15 +4,13 @@ My global instructions, settings, skills, hooks, and environment-specific config
 
 ## Installation
 
-Installation requires Python 3, Git, and a clone of this repository. Run the installer from the clone. Choose `pony` for Pony work or `antithesis` for Antithesis work. For example, to install the Pony instructions for all detected harnesses, run
+Installation requires Python 3, Git, and a clone of this repository. First install [ponylang/llm-skills](https://github.com/ponylang/llm-skills) for each harness you use. Both profiles require those skills. Return to your clone of this personal configuration repository. Choose `pony` for Pony work or `antithesis` for Antithesis work. For example, to install the Pony instructions for all detected harnesses, run
 
 ```sh
 python install.py --profile pony
 ```
 
 The installer detects Claude Code from `~/.claude` and Codex CLI from either `~/.codex` or `~/.agents`. Use `--claude`, `--codex`, or both to select harnesses explicitly, including on a fresh machine. Add `--dry-run` to preview an install or uninstall.
-
-On a fresh machine, also install the Pony design and review skills used by both profiles. Follow the installation instructions in [ponylang/llm-skills](https://github.com/ponylang/llm-skills).
 
 Both profiles install the same skills, settings, hooks, and environment files for a given harness. The profile selects the instructions from `profiles/pony/AGENTS.md` or `profiles/antithesis/AGENTS.md`. Each installation includes a copy at `~/.agents/AGENTS.md` where skills can read it from either harness.
 
@@ -33,9 +31,9 @@ If a regular file already occupies a destination on first install, the installer
 
 ## Updating and editing
 
-After pulling changes, rerun the install command with your profile. If you use only one harness, pass its flag on each run. This refreshes the installed copies and removes files the installer previously copied that are now absent from the repository.
+When updating, pull and install `ponylang/llm-skills` first. Then pull this repository and rerun its install command with your profile. If you use only one harness, pass its flag on each run. This refreshes the installed copies and removes files the installer previously copied that are now absent from the repository.
 
-Edit instructions, skills, hooks, and environment files in the clone. The installer copies tracked skill, hook, and environment files from the working tree, including uncommitted edits. Stage new files with `git add` to include them. Edits to installed copies are lost on reinstall. The two profile instruction files are maintained separately. To change a rule for both profiles, edit both files.
+Edit instructions, skills, hooks, and environment files in the clone. The installer copies tracked skill, hook, and environment files from the working tree, including uncommitted edits. Stage new files with `git add` to include them. Edits to installed copies are lost on reinstall. Edit a shared procedure in the skill that owns it. If a rule is written directly in both profiles and applies to both, edit both profile files.
 
 When the settings files are linked, changes made through `~/.claude/settings.json` or `~/.codex/config.toml` change the corresponding files in the clone and appear in `git diff`.
 
@@ -47,7 +45,7 @@ python install.py --profile antithesis --claude --codex
 
 ## Migrating from a symlink install
 
-Run `git pull` in the clone you used to install, then rerun the installer with your chosen profile. The pull removes the old top-level `AGENTS.md`, so links to it will be broken until you reinstall. The installer replaces the old instruction, skill, hook, and environment links with copies. If both harnesses are installed, select both when migrating to Antithesis.
+Follow [the update order](#updating-and-editing). Update the public skills first, then pull and reinstall from the personal configuration clone you used for the original installation. The pull removes the old top-level `AGENTS.md`, so links to it will be broken until you reinstall. The installer replaces the old instruction, skill, hook, and environment links with copies. If both harnesses are installed, select both when migrating to Antithesis.
 
 Installs dating from when `CLAUDE.md`, `settings.json`, and `hooks/` were at the top of the clone can use the same procedure. If you are moving the clone, uninstall from its original location first, then reinstall from the new location.
 

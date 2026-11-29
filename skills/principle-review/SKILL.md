@@ -6,13 +6,13 @@ disable-model-invocation: false
 
 # Principle Review Protocol
 
-A structured code review that combines general correctness checking with systematic evaluation against the principles in ~/.agents/AGENTS.md and the project instruction file (CLAUDE.md or AGENTS.md).
+Before a manual or automated review, read the active profile at `~/.agents/AGENTS.md` and the project instruction file (CLAUDE.md or AGENTS.md). Open every reference named under “Code Design Principles” in the active profile, including the change discipline for a review. Resolve the files from the installed skill in the current harness. Do this for plans and pre-PR changes, including work outside Pony repositories.
 
 ## Manual Mode
 
 Sean says "conduct a principle review" to a Claude with repo access:
 1. Ask Sean for the sources to review (PR URL, discussion link, local branch changes, etc.).
-2. Read the source material (design doc, spec, issue), read the code, build and run tests.
+2. Read the source material (design doc, spec, issue) and the code. For a plan, verify the assumptions, names, dependencies and completeness against the code. For implementation, build and run the tests.
 3. **Preamble**: List the principles identified as relevant to this review. Ask Sean if any are missing or if there are clarifying questions before proceeding. Go slow to go fast.
 4. Deliver the review in two parts: (a) general correctness findings — bugs, logic errors, spec compliance, and (b) principle-by-principle evaluation — each relevant principle listed with pass/fail and supporting evidence. Show both passes and failures; passes prove coverage, failures are actionable.
 5. After delivering the review to the screen, prompt Sean for a file path to write it to so he can share it with the code's author.
@@ -22,10 +22,10 @@ Sean says "conduct a principle review" to a Claude with repo access:
 The writer session spawns a reviewer Task subagent:
 1. Use Task with subagent_type="general-purpose" and model="opus". The reviewer must start with fresh context — do not use an agent type that inherits the writer's conversation history.
 2. The prompt must include:
-   - Instructions to read ~/.agents/AGENTS.md and the project instruction file for principles and project context.
+   - Instructions for the fresh reviewer to read the active profile, the project instructions and the principle references as described above. Include the names and resolved paths of the references selected by the active profile. The reviewer reads them before evaluating the work.
    - The sources to review (branch name, base branch, design doc location — discussion URL or issue URL).
-   - Instructions to read all changed files in full (not just the diff), plus supporting files needed for verification.
-   - Instructions to build and run tests.
+   - For a plan, read the proposed plan and the code it references. Verify assumptions, names and dependencies against the code. Identify any missing steps.
+   - For implementation, read all changed files in full and the supporting files needed for verification. Build and run the tests.
    - Skip the preamble step (no interactive approval inside a subagent).
    - Deliver the two-part review (general correctness + principle-by-principle).
    - **Context from prior reviews**, if any: settled decisions ("Sean ruled X is acceptable"), opened issues ("issue #N tracks Y — don't re-flag"), or fixes already in progress.

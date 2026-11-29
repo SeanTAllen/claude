@@ -76,6 +76,8 @@ Follow the project's writing style wherever it applies, including conventions fo
 - For public writing attributed to Sean, use `how-to-write`, then the form skill if one applies (such as `blog-post` or `sean-lwip`). Load `seans-voice` for the wording unless the project specifies a different voice. Public writing includes blog posts, LWIP, GitHub issue bodies, discussions and discussion comments, commit messages, PR descriptions and comments, and announcements. Skip `pony-prose` when writing in Sean's voice.
 - For all other new prose, use ASD-STE100 Simplified Technical English. Write one idea per sentence. Use the active voice and, when accurate, the present tense. Use each technical term in one sense. Use the same term for the same thing throughout. For code comments, docstrings, release notes and READMEs, load `pony-prose` alongside the form skill. For code comments and docstrings, also load `pony-comments`.
 
+For a commit message, issue body or PR description, also read [Commits, issues and pull requests](references/github.md).
+
 For the public forms listed above, verify the draft’s claims against the sources and run the applicable checks in [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent).
 
 ## Scale it
