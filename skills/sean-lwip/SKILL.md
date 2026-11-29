@@ -21,21 +21,15 @@ is how an LWIP comes out sounding like someone gussied up Sean's words.
    cover the flourish, and if the plain fact isn't still there underneath, cut
    it. This is the step that gets skipped. Do not skip it.
 
-2. **Load `/seans-voice`** for the sound.
+2. **Choose the voice.** Follow the project's style instructions. Use `/seans-voice` unless the project specifies a different voice.
 
-3. **Calibrate on the real source.** Read 2-3 recent posts from
-   `~/code/seantallen/seantallen.com/content/posts/`. Those are the voice
-   reference. The Last Week in Pony posts already in the ponylang-website repo
-   are for format and structure only, never voice. They carry earlier dress-up,
-   and calibrating on them reproduces it.
+3. **Calibrate on the real source.** For a project voice, use the project's voice references. For Sean's voice, read 2-3 recent posts from `~/code/seantallen/seantallen.com/content/posts/`. When writing in his voice, use the Last Week in Pony posts in the ponylang-website repo only for format and structure. They carry earlier dress-up, and calibrating on them reproduces it.
 
 4. **Run `/lwip`** for the form and the week's mechanics: rotating the issue, the
    structure, the releases list, the footer, the domain notes. `/lwip` owns the
    form. This skill does not repeat it.
 
-5. **Review.** `/review-for-seans-voice` is the authority on voice. It calibrates
-   on Sean's posts, not the repo. Let `/lwip`'s own review (`ponylang-prose-review`)
-   cover the rest: format, accuracy, link sanity, the mechanical pre-check.
+5. **Review.** For Sean's voice, run `/review-for-seans-voice`. For another project voice, review the draft against the project's rules and references. In both cases, run `/lwip`'s own review (`ponylang-prose-review`) for format, accuracy, links and the mechanical pre-check.
 
 ## Handoff shape
 

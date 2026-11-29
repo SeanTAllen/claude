@@ -6,9 +6,7 @@ disable-model-invocation: false
 
 # Sean's Writing Voice
 
-Load this skill before any writing task that should sound like Sean. The core
-traits and anti-patterns below always apply. For long-form writing, also do
-the calibration step.
+Use these rules for public writing attributed to Sean. Follow applicable project style instructions first. If the project specifies a different voice for the piece, use that voice and its reference material throughout drafting and review. When writing in Sean's voice, use the traits and anti-patterns below. Calibrate on his posts for long-form writing only.
 
 ## Content first
 

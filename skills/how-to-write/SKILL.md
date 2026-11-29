@@ -1,6 +1,6 @@
 ---
 name: how-to-write
-description: "A process for how to go about writing anything: know who you are writing for, outline the narrative, write it plain, fix the structure, give the important parts weight, then add flourish last, on top of the plain. Form-agnostic; the core under blog-post, lwip, commit messages, and the rest. Load before any writing task."
+description: "How to write prose with a narrative, including blog posts, LWIP, issues, discussions, and commit messages. Identify the audience, outline the narrative, write plainly, and revise the structure before adding flourish."
 disable-model-invocation: false
 ---
 
@@ -16,10 +16,7 @@ This is that process. It is the same for prose that carries a narrative: a blog
 post, a Last Week in Pony entry, a discussion, an issue, a commit message. Each
 form has its own shape. How you go about writing is one thing.
 
-It does not run for prose that only has to be plain — a comment, a docstring, a
-release note, a README. There is no narrative to outline and no flourish to add;
-plain is the whole job, and it is the finished state, not a step on the way to
-one. Those forms have their own rulebook, and the global instruction file says which.
+Code comments, docstrings, release notes and READMEs need plain prose. Use the routing in `/writing-handoff` to choose the style and rulebooks for those forms.
 
 ## The process
 
@@ -107,8 +104,7 @@ each one runs this same process. What changes is the form laid on top:
   breathes in a sentence; a blog post breathes in a section),
 - the form's own conventions.
 
-Load the skill for the form you are writing (`/blog-post`, `/lwip`, and so on)
-for the form. This skill is the process underneath all of them.
+Load the skill for the form you are writing (`/blog-post`, `/sean-lwip`, and so on). This skill is the process underneath all of them.
 
 ## What to check at each step
 
@@ -142,8 +138,4 @@ a draft was reviewed when it wasn't.
 
 ## Where this sits
 
-- `/seans-voice` is what the writing should sound like.
-- `/review-for-seans-voice` checks a finished draft against that.
-- This skill is how you produce the draft in the first place.
-
-`/writing-handoff` holds the load order — which rulebooks load for a form, and when.
+Use `/writing-handoff` to choose the style and reviews for the piece. Follow applicable project instructions throughout this process.
