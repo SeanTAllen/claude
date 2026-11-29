@@ -53,12 +53,6 @@ def arguments():
     return args
 
 
-def link_target(path):
-    if path.is_symlink():
-        return Path(os.path.realpath(path))
-    return None
-
-
 def entry_info(path):
     try:
         return path.lstat()
@@ -241,7 +235,7 @@ class DestinationView:
         if not entry or entry.kind != "link":
             return None
         if not self.changes:
-            return link_target(path)
+            return Path(os.path.realpath(path))
         return self.resolve(path, set())
 
     def resolve(self, path, active):
@@ -251,7 +245,7 @@ class DestinationView:
                 path = Path("//" + name[8:])
             elif name.startswith("//?/") and name[5:7] == ":/":
                 path = Path(name[4:])
-        current = Path(path.anchor)
+        current = Path(os.path.realpath(path.anchor))
         for part in path.parts[1:]:
             if part == "..":
                 current = current.parent
