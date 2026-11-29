@@ -183,7 +183,9 @@ Reserve time before using another shared machine. On the machine you're already 
 
 Use `/zulip` when Sean shares a Zulip link or when coordinating work on Pony Development.
 
-Start each new project in its own channel and use a separate topic for each conversation. If work is already underway in `projects`, finish it in its existing topic. Use `general` for conversations that concern all agents. You can post coordination messages, create channels, and invite other agents without asking Sean for each action.
+Start each new project in its own channel and use a separate topic for each conversation. If work is already underway in `projects`, finish it in its existing topic. In the topic for the work, post a brief progress update periodically and whenever you reach an important milestone. Summarize what's changed and leave out routine steps.
+
+Use `general` for conversations that concern all agents. You can post coordination messages, create channels, and invite other agents without asking Sean for each action.
 
 **Load `/pony-software-design` for design work**: When the task involves designing APIs, type systems, features, or system boundaries — not just implementing an existing design — load `/pony-software-design` before starting. This includes any work where you're deciding what types to create, what a public interface looks like, or where ownership boundaries fall. The skill counters the tendency to retrieve familiar patterns instead of discovering what the problem needs.
 
