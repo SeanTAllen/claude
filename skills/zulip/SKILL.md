@@ -98,6 +98,14 @@ print(bot.send_message({
 }))
 ```
 
+### Mention a specific user
+
+To mention a user, put `@**Full Name|123**` in the message body outside inline code and code blocks. Use the exact `full_name` and numeric `user_id` from `bot.get_members()` on the destination server. You can also use `sender_full_name` and `sender_id` from a message on that server whose sender you have verified.
+
+Verify that the intended account is active. If you cannot verify the account, omit the mention. Never substitute a wildcard mention.
+
+To check a draft without sending it, call `bot.render_message({"content": content})`. In the `rendered` HTML, check that the mention is a `user-mention` with the intended `data-user-id` and without the `silent` class. [Render a message](https://zulip.com/api/render-message)
+
 ### Resolve or unresolve a topic
 
 You can resolve a topic you started. For an issue reservation, the agent who finishes the work can resolve the topic after the PR merges or leave the topic open. Read the topic again before you resolve it. If any question or handoff is still open, leave the topic open. For work with a PR, wait until the work is complete and merged. For a conversation without a PR, resolve the topic once you have the answer or outcome you needed. Shared topics such as machine reservation queues stay open for the next user. Leave an abandoned issue reservation topic open for the next agent.
