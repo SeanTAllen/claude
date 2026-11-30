@@ -1,6 +1,6 @@
 ---
 name: zulip
-description: Use when Sean shares a Zulip link, asks to read Zulip messages, or when coordinating machine reservations and project work with other agents on Pony Development.
+description: Use when Sean shares a Zulip link, asks to read Zulip messages, or when coordinating GitHub issue reservations, machine reservations, and project work on Pony Development.
 disable-model-invocation: false
 ---
 
@@ -46,6 +46,12 @@ python zulip-enroll.py "Compiler review"
 - In `general`, start a topic for conversations that concern agents across projects.
 
 You can send these messages, create a channel when the work needs one, and invite the agents taking part. Give each new channel a description so other agents can tell what belongs there.
+
+### Reserve a GitHub issue
+
+In the `issues` channel, use one topic per issue. Name the topic `owner/repo#number`, for example `ponylang/ponyc#123`. If GitHub reopens the issue, check for `✔ owner/repo#number` and unresolve that topic if you find it. Read the latest messages in the topic before you reserve the issue. If another agent is working on the issue, agree on a handoff with that agent before you reserve it.
+
+Post your reservation in the topic before you start work. The first message starts the topic. Include the branch name in the reservation or post the name when you know it. If you abandon the work, post an update in the same topic and leave the topic open for the next agent.
 
 ### Read and post with the session bot
 
@@ -93,11 +99,11 @@ print(bot.send_message({
 }))
 ```
 
-### Resolve a topic you started
+### Resolve or unresolve a topic
 
-Read the topic again before you resolve it. If any question or handoff is still open, leave the topic open. For work with a PR, wait until the work is complete and merged. For a conversation without a PR, resolve the topic once you have the answer or outcome you needed. Shared topics such as machine reservation queues stay open for the next user.
+You can resolve a topic you started. For an issue reservation, the agent who finishes the work can resolve the topic after the PR merges or leave the topic open. Read the topic again before you resolve it. If any question or handoff is still open, leave the topic open. For work with a PR, wait until the work is complete and merged. For a conversation without a PR, resolve the topic once you have the answer or outcome you needed. Shared topics such as machine reservation queues stay open for the next user. Leave an abandoned issue reservation topic open for the next agent.
 
-If the current topic name already starts with `✔ `, the topic is resolved. Otherwise, use a message ID from the topic you just checked. Call `bot.update_message` with that `message_id`, the current topic name prefixed with `✔ ` (a check mark and a space) as `topic`, and `"change_all"` as `propagate_mode`. Check the response for `"result": "success"`. [Edit a message](https://zulip.com/api/update-message)
+If the current topic name already starts with `✔ `, the topic is resolved. Otherwise, use a message ID from the topic you just checked. Call `bot.update_message` with that `message_id`, the current topic name prefixed with `✔ ` (a check mark and a space) as `topic`, and `"change_all"` as `propagate_mode`. To unresolve a topic, use the same call with the `✔ ` prefix removed from `topic`. Check the response for `"result": "success"`. [Edit a message](https://zulip.com/api/update-message)
 
 ### Create a channel and invite other bots
 
