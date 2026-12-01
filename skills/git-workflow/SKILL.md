@@ -25,4 +25,4 @@ After opening the PR, push each follow-up as a separate commit unless Sean reque
 
 ## Rebase, merge and clean up
 
-To bring in main, run `git rebase origin/main --no-gpg-sign`, resolve conflicts, and push with `--force-with-lease`. Never merge main into a feature branch. Follow the profile's CI approval rule before merging. After the work has merged, check the temporary clone for uncommitted or unpushed changes. If it has neither, delete it.
+To bring in main, run `git rebase origin/main --no-gpg-sign`, resolve conflicts, and push with `--force-with-lease`. Never merge main into a feature branch. Follow the profile's CI approval rule before merging. If the change includes public API choices, confirm that Sean has explicitly approved each one before you merge or otherwise release it. After the work has merged, check the temporary clone for uncommitted or unpushed changes. If it has neither, delete it.

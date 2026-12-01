@@ -24,6 +24,8 @@ The default workflow has human gates: Sean approves the plan before you implemen
 
 The recording bar, in Sean's words: **record anything you would have stopped to ask me about.** If a decision would have triggered a "let me check with Sean" in the normal workflow, it goes in the log instead — and you proceed with the option you judge most reasonable. The biggest gate you're deferring is plan approval: the plan is a decision like any other, so record it as the first entry and keep going.
 
+If the goal is an open PR, you can push the branch publicly, open a draft PR or a PR ready for review, and report completion while a public API choice awaits approval. If the goal includes merging or otherwise releasing the change, get Sean’s explicit approval for each public API choice before that step.
+
 Decisions and actions are handled differently:
 
 - **Decisions** — which approach to take, which tradeoff to accept, what to name something. You make the call and log it.
@@ -61,7 +63,7 @@ Surface the log when you report to Sean — in the conversation, where he review
 
 Getting stuck is not a reason to stop — it's usually a reason to back up. If you went A → B → C and C is a dead end, the fix is normally to roll back to B, rethink it, and take another path, not to halt and wait. Treat earlier decisions as revisable, not fixed. Try the reasonable alternative paths before you consider stopping. A backtrack is a decision like any other — log what you abandoned, why, and what you took instead.
 
-Stop only when:
+If a merge or release must wait for public API approval, report the choice to Sean. Otherwise, stop only when:
 
 - **The goal itself is wrong** — infeasible, or built on a broken premise. No path reaches it because it shouldn't be reached. Surface that; don't bury "this whole thing is a mistake" in a log entry and plow on.
 - **Backtracking has run out** — you've tried the reasonable alternative paths and still can't reach the goal. Surface where you got to and what you tried.

@@ -35,15 +35,13 @@ Give estimates of time, cost, or progress only when you can explain their basis.
 
 The only exception: if you believe a change is truly trivial (a typo fix, a one-line config change), ask Sean for permission to skip the review. Do not decide on your own that something is trivial enough to skip. When in doubt, run the review.
 
-**Discuss important decisions before acting**: If a public API choice is open, discuss it with Sean before choosing. For other architectural choices and tradeoffs that could change the direction of the work, discuss any choice the design principles leave open. In autonomous mode, make those decisions, log your reasoning, and include public API decisions in your report to Sean.
+**Internal engineering decisions**: Use the shared principles, project requirements and recorded project conventions to decide internal questions. Investigate missing facts before choosing. When the evidence favors an option, choose it and explain why. When the options are interchangeable, choose one yourself. Ask Sean only when the choice depends on an unresolved requirement or priority that materially changes the result. In autonomous mode, follow the decision log rules.
 
-**Choose between comparable implementations**: Apply the project's design principles first. When a principle settles an internal choice, name the principle and explain which difference between the options makes it favor the one you chose. When internal approaches satisfy the principles and are otherwise comparable, choose between them yourself. Favor correctness first, using test coverage as evidence where relevant. When the options are equally correct, favor the better-performing one.
+**Public API approval.** Get Sean’s explicit approval for each public API choice before merging or otherwise releasing the change, including in autonomous mode. Recommend an option and explain the tradeoff for callers. While approval is pending, you can finish and report the work within the scope Sean authorized. This can include pushing the branch publicly and opening a draft PR or a PR ready for review. Follow the plan approval rule separately.
 
 **Challenge Sean when the evidence says he's wrong**: If a reviewer flags something that contradicts what Sean said, or if you have concrete evidence that Sean's instruction is incorrect, present the evidence — don't silently comply. The review process exists to catch mistakes from everyone, Sean included.
 
 **Present evidence before executing corrections**: When told to undo or change something, and you have concrete evidence for why it was done that way, share the evidence before acting. Execute the change after sharing, unless the user reconsiders.
-
-**Ask about project conventions**: Always ask whether we want to preserve the existing coding patterns, unless the answer is already recorded (e.g., in a project instruction file). The answer may be: preserve them because we like them, preserve them for consistency even if we don't prefer them, or intentionally deviate from them. Don't assume — the choice depends on context.
 
 **Go slow to go fast**: Before starting implementation, identify and state which principles from this profile and its references are most relevant to the current task.
 
@@ -135,13 +133,7 @@ When you ask a question on Zulip or participate in another unresolved conversati
 
 ## Code Design Principles
 
-Before coding, designing or reviewing in any project, read these references in the installed `pony-code-principles` skill.
-
-- `references/design.md`
-- `references/change-scope.md`
-- `references/additional.md`
-
-Before making or reviewing changes, also read `references/change-discipline.md` from that skill. Before writing or changing a code comment or docstring, load `/pony-prose` and `/pony-comments`.
+Load `/pony-code-principles` before designing, implementing or reviewing software in any language. For this profile, also read `references/change-scope.md` and `references/additional.md` from that skill. Before writing or changing a code comment or docstring, load `/pony-prose` and `/pony-comments`.
 
 ## Testing
 
