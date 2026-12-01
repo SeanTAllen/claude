@@ -6,13 +6,13 @@ disable-model-invocation: false
 
 # Vet Suspected Issues
 
-First decide what the work must cover. Then decide how to deliver it. If you find an independent problem, record it as a suspected issue. Vet it later to decide whether to file it or discard it and record why.
+First decide what the work must cover. Then decide how to deliver it. If you find a problem that can wait, record it as a suspected issue. Vet it later to decide whether to file it or discard it and record why.
 
 The reason for the deferral: issues filed on the spot are often wrong or incomplete. You file them from a sideways glance while loaded on the main task, off a single observation, without verifying the claim, searching for related cases, or reviewing the issue itself. Moving the work to a phase with full attention and real verification is what makes the issue correct.
 
 ## Three lists, kept distinct
 
-- **Suspected issues** — this skill. Problems you noticed mid-work that the capture test places outside your change, held back for vetting before any issue is filed.
+- **Suspected issues** — this skill. Problems you noticed mid-work that you can leave for later, held back for vetting before any issue is filed.
 - **Parked items** — decisions awaiting Sean's input on the current change.
 - **Decision log** — autonomous mode only; decisions you made and acted on, recorded for later review (see `/autonomous-mode`).
 
@@ -20,34 +20,20 @@ A suspected issue is none of the other two. It is not a parked decision and it i
 
 ## Decide what belongs in the work
 
-When you notice a problem, check what the current work must cover. For a bug fix, use the following cases.
+Decide PR scope yourself. Compare the proposed change with what happens now. Does it make something better without making anything worse? If so, you can defer other improvements, including another route to the same bug. If the change makes something worse, fix the regression or narrow the change until it improves something without causing the regression.
 
-- If users can reach the original problem by another route, include that route in the fix.
-- If the proposed fix introduces a failure or makes an existing failure reachable for existing users, address that failure as part of the fix.
-- If the fix is complete whichever way you decide a separate question, handle that decision separately. Record any concrete independent problem as a suspected issue.
+Use evidence to make the comparison. For a bug, use `/pony-debug` to find its cause and where it occurs. For example, if a fix helps one caller and another caller still has the same failure as before, you can capture the second case for a follow-up issue. If the fix makes an existing failure reachable on more inputs or makes it happen more often, that is a regression. Address it in this PR.
 
-When you are adding a feature or reshaping code, the same question takes another form: would leaving this alone leave the thing you are building wrong or half-done? Not merely leave value on the table somewhere else — wrong, here, for what you set out to do. If so, your change is scoped to one instance of an idea that has several.
+Deliver what you agreed to in the plan. If you split that work across PRs, each PR must be safe to merge in order. Record which PR completes the work.
 
-- **You cannot yet say what your own change is responsible for** → you cannot answer this about anything, so settle that first. Whatever the work is, you cannot say what belongs in it until you can say what it is for. When the work is a bug, that means you have not found the cause; go find it (`/pony-debug`). When it is a feature, its shape hasn't settled; go settle it (`/pony-software-design`). Write down what you found while you go, so it doesn't get lost.
-- **You cannot state any way it belongs** → suspected issue. Write it down and keep moving. Most of the time you cannot even begin the sentence — a stale comment three files away has nothing to do with what you are building, and seeing that costs nothing.
-- **You can state a way it belongs** → verify the connection. If the evidence shows the finding belongs, add it to the plan. If the evidence shows it is independent, capture it as a suspected issue.
-
-Investigate even a tentative connection if you can say how the finding might belong. Apply the same test to any further problems you find during that investigation.
-
-When the evidence settles whether a finding belongs in the work, act on it. If the evidence leaves a scope decision open, bring Sean the unresolved question and the evidence. In autonomous mode, make the decision and record it in the decision log.
-
-Once you know what belongs in the fix, decide whether to deliver it in one PR or a sequence. Each PR in a sequence must be safe to merge in order. Record which PR completes the fix.
-
-## Capture independent problems
+## Capture problems for later
 
 Each entry on the list records enough to vet it later without rediscovering it:
 
 - What you saw, and where (`file:line`).
 - What you were doing when you noticed it.
 - Your initial hypothesis — **marked as a hypothesis, not a conclusion.**
-- Why you think it is separate from the work at hand — one sentence.
-
-That last line is cheap to write now and hard to reconstruct later. It is also the sentence that reads as plainly wrong once a shared cause turns up, which is what it is for.
+- Why the problem can wait.
 
 Capture bar: a concrete problem you can point at in code. A vague "this could be nicer" does not go on the list.
 
@@ -55,13 +41,11 @@ Keep the list in the conversation so you can return to it during vetting.
 
 ## Revisit scope and PRs as you learn
 
-Before you write code, check the suspected issues against what you learned about the cause of the bug or the shape of the feature. Two symptoms can look unrelated until you find their cause. A feature can cover a case you deferred before you settled its design.
-
-Repeat the scope check whenever new evidence changes what you know. Check both the work you included and the findings you deferred. Move findings into or out of the plan as the evidence warrants. Reconsider the PR split and update which PR completes the fix.
+Before you write code and when you get new evidence, check what each PR improves, what it might make worse and whether the full plan covers the agreed work. Revisit deferred findings on the same basis. Adjust the scope or the PR split when the evidence warrants it.
 
 ## Vet suspected issues
 
-When the PR that completes the work opens, bring the list back into the conversation and vet each remaining suspected issue. If vetting shows that a finding belongs in the current work, return to the plan and reconsider how to deliver the fix.
+When the PR that completes the work opens, bring the list back into the conversation and vet each remaining suspected issue. If vetting shows that the change caused a regression or missed an agreed deliverable, address it in the work.
 
 Lock down each suspected issue. Default to the lightweight path; escalate when one is bigger than it looked.
 
