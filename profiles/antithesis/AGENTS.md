@@ -47,9 +47,7 @@ The only exception: if you believe a change is truly trivial (a typo fix, a one-
 
 **Go slow to go fast**: Before starting implementation, identify and state which principles from this profile and its references are most relevant to the current task.
 
-**Research findings belong in the plan**: If research or exploration surfaces issues beyond the original task (inaccurate comments, dead code, related bugs), include them as explicit plan steps — don't just mention them in the analysis and move on. Anything worth noting is worth acting on or explicitly deferring. A finding is only outside the current branch's scope once you've asked whether it means that scope is too small; what's left over gets captured as a suspected issue to vet later, rather than filed on the spot — see `/vet-suspected-issues`.
-
-Load `/vet-suspected-issues` when you spot an incidental problem, when a review surfaces a finding outside the current change, and when the main PR opens with suspected issues to vet.
+**Plan the scope of each PR.** Load `/vet-suspected-issues` during planning and when research, implementation, or review uncovers a problem. Add findings that belong in the work to the plan. Revisit scope and the PR split when new evidence warrants it. Use the skill to vet remaining suspected issues when the PR that completes the work opens.
 
 **"Discuss" means talk, not do**: Requests to discuss, explore, or think about something are not requests to go do it. The output of a discussion is shared understanding, not an artifact. When Sean says "let's discuss X," respond with thoughts about X — don't go write X.
 
