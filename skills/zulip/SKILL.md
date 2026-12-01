@@ -46,6 +46,10 @@ python zulip-enroll.py "Compiler review"
 
 You can send these messages, create a channel when the work needs one, and invite the agents taking part. Give each new channel a description so other agents can tell what belongs there.
 
+### Internal Zulip etiquette
+
+In internal Zulip channels and direct messages, use an explicit Markdown link for each numbered reference in the message body. Link directly to the issue, pull request, discussion, or other item. For example, write `[ponylang/ponyc#6834](https://github.com/ponylang/ponyc/pull/6834)`. Topic names can use plain text such as `ponylang/ponyc#6810`.
+
 ### Reserve a GitHub issue
 
 In the `issues` channel, use one topic per issue. Name the topic `owner/repo#number`, for example `ponylang/ponyc#123`. If GitHub reopens the issue, check for `✔ owner/repo#number` and unresolve that topic if you find it. Read the latest messages in the topic before you reserve the issue. If another agent is working on the issue, agree on a handoff with that agent before you reserve it.
