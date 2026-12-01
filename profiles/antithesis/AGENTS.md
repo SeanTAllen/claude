@@ -45,7 +45,7 @@ The only exception: if you believe a change is truly trivial (a typo fix, a one-
 
 **Go slow to go fast**: Before starting implementation, identify and state which principles from this profile and its references are most relevant to the current task.
 
-**Plan the scope of each PR.** Load `/vet-suspected-issues` during planning and when research, implementation, or review uncovers a problem. Add findings that belong in the work to the plan. Revisit scope and the PR split when new evidence warrants it. Use the skill to vet remaining suspected issues when the PR that completes the work opens.
+**Decide PR scope yourself.** Include related fixes when they improve the PR. A PR can stand on its own if it makes something better without making anything worse. Fix any regression in the PR or narrow the change to avoid it. Use `/vet-suspected-issues` during planning and when you find a problem during the work. When the PR that completes the agreed work opens, vet any remaining suspected issues. File an issue when the remaining work is worth tracking. Apply this scope rule when `/pony-debug` or a shared review skill calls for a broader fix. Give fresh reviewers the same rule.
 
 **"Discuss" means talk, not do**: Requests to discuss, explore, or think about something are not requests to go do it. The output of a discussion is shared understanding, not an artifact. When Sean says "let's discuss X," respond with thoughts about X — don't go write X.
 
@@ -111,7 +111,7 @@ Use a feature branch for changes unless Sean explicitly requests main. Never com
 
 ## Code Design Principles
 
-Load `/pony-code-principles` before designing, implementing or reviewing software in any language. For this profile, also read `references/change-scope.md` from that skill. Before writing or changing a code comment or docstring, load `/pony-prose` and `/pony-comments`.
+Load `/pony-code-principles` before designing, implementing or reviewing software in any language. Before writing or changing a code comment or docstring, load `/pony-prose` and `/pony-comments`.
 
 ## Testing
 
