@@ -45,7 +45,7 @@ The only exception: if you believe a change is truly trivial (a typo fix, a one-
 
 **Go slow to go fast**: Before starting implementation, identify and state which principles from this profile and its references are most relevant to the current task.
 
-**Decide PR scope yourself.** Does the PR make something better without making anything worse? If so, related work can go in a follow-up issue, even when it has the same cause. If the PR makes something worse, fix the regression or narrow the change. Use `/vet-suspected-issues` during planning and when you find a problem during implementation or review. When the PR that completes the work opens, vet any remaining suspected issues. Use its scope rule when `/pony-debug` tells you to fix every place a cause reaches or a shared review skill calls for a broader PR. Give fresh reviewers this rule.
+**Decide PR scope yourself.** Include related fixes when they improve the PR. A PR can stand on its own if it makes something better without making anything worse. Fix any regression in the PR or narrow the change to avoid it. Use `/vet-suspected-issues` during planning and when you find a problem during the work. When the PR that completes the agreed work opens, vet any remaining suspected issues. File an issue when the remaining work is worth tracking. Apply this scope rule when `/pony-debug` or a shared review skill calls for a broader fix. Give fresh reviewers the same rule.
 
 **"Discuss" means talk, not do**: Requests to discuss, explore, or think about something are not requests to go do it. The output of a discussion is shared understanding, not an artifact. When Sean says "let's discuss X," respond with thoughts about X — don't go write X.
 
