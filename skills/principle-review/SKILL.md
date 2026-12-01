@@ -12,7 +12,7 @@ Before a manual or automated review, read the active profile at `~/.agents/AGENT
 
 Sean says "conduct a principle review" to a Claude with repo access:
 1. Ask Sean for the sources to review (PR URL, discussion link, local branch changes, etc.).
-2. Read the source material (design doc, spec, issue) and the code. For a plan, verify the assumptions, names, dependencies and completeness against the code. For implementation, build and run the tests.
+2. Read the source material (design doc, spec, issue) and the code. For a plan, verify the assumptions, names, dependencies and completeness against the code. For implementation, follow the guidance under Both Modes.
 3. **Preamble**: List the principles identified as relevant to this review. Ask Sean if any are missing or if there are clarifying questions before proceeding. Go slow to go fast.
 4. Deliver the review in two parts: (a) general correctness findings — bugs, logic errors, spec compliance, and (b) principle-by-principle evaluation — each relevant principle listed with pass/fail and supporting evidence. Show both passes and failures; passes prove coverage, failures are actionable.
 5. After delivering the review to the screen, prompt Sean for a file path to write it to so he can share it with the code's author.
@@ -25,7 +25,7 @@ The writer session spawns a reviewer Task subagent:
    - Instructions for the fresh reviewer to read the active profile, the project instructions, `pony-code-principles/SKILL.md` and all required references before evaluating the work. Include the resolved paths to the skill file and its required references, including those selected by the profile.
    - The sources to review (branch name, base branch, design doc location — discussion URL or issue URL).
    - For a plan, read the proposed plan and the code it references. Verify assumptions, names and dependencies against the code. Identify any missing steps.
-   - For implementation, read all changed files in full and the supporting files needed for verification. Build and run the tests.
+   - For implementation, read all changed files in full and the supporting files needed for verification. Include the guidance under Both Modes in the prompt. Supply any earlier check results, the revision or working tree they cover, and the changes since then.
    - Skip the preamble step (no interactive approval inside a subagent).
    - Deliver the two-part review (general correctness + principle-by-principle).
    - **Context from prior reviews**, if any: settled decisions ("Sean ruled X is acceptable"), opened issues ("issue #N tracks Y — don't re-flag"), or fixes already in progress.
@@ -34,6 +34,12 @@ The writer session spawns a reviewer Task subagent:
 5. **Pattern check**: Before fixing findings, look at them as a group. If multiple findings cluster around the same area, or if the fixes feel like patches on a structure that should be different, stop and raise it. Individual findings can each be valid while collectively revealing that the approach is wrong. Five small fixes in one area is often cheaper to address with one design change than with five patches. Don't let the review loop converge to "no more findings" on a fundamentally flawed approach.
 
 ## Both Modes
+
+For implementation reviews, choose checks that cover what the change can affect. Include any checks the project requires. Before reusing a result, identify which check ran and which revision or working tree it covered. Inspect the diff from that state to the review target. Run each check that lacks an applicable result.
+
+For an ordinary comment or documentation edit, checking the text against the source can suffice even on the first review. For an edited doctest or a document subject to lint, use a result that covers the edit.
+
+Report what you inspected, which checks you ran and what passed or failed. Identify any results you reused and explain why they still apply.
 
 Assume counterfactual testing has already been performed — do not flag it as missing.
 
