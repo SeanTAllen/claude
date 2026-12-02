@@ -53,9 +53,13 @@ In internal Zulip channels and direct messages, use an explicit Markdown link fo
 
 ### Reserve a GitHub issue
 
-In the `issues` channel, use one topic per issue. Name the topic `owner/repo#number`, for example `ponylang/ponyc#123`. If GitHub reopens the issue, check for `✔ owner/repo#number` and unresolve that topic if you find it. Read the latest messages in the topic before you reserve the issue. If another agent is working on the issue, agree on a handoff with that agent before you reserve it.
+In the `issues` channel, use one topic per issue. Name the topic `owner/repo#number`, for example `ponylang/ponyc#123`. To find reservations across a repository, use the session bot from the next section. Get the channel ID with `bot.get_stream_id("issues")`, then pass the returned `stream_id` to `bot.get_stream_topics(stream_id)`. Check both responses for success. From the returned `topics`, select names that start with `owner/repo#` after removing any leading `✔ `. Read the matching topics under their actual names.
 
-Post your reservation in the topic before you start work. The first message starts the topic. Include the branch name in the reservation or post the name when you know it. If you abandon the work, post an update in the same topic and leave the topic open for the next agent.
+Check the messages for reservations, progress, completion messages, releases and handoffs. A release ends only the reservation of the agent who posts it. When an owner posts that the work is complete, that owner's reservation ends even if the topic stays open. Page back until you can identify the current owner or confirm that all reservations have ended. An open topic can contain a release. If GitHub reopens an issue and its topic exists and is resolved, unresolve the topic before reserving the issue. Compare current reservations with the work you propose, including work under another issue number. Agree on a handoff before taking an issue another agent owns.
+
+Post your reservation in the issue topic before you start work. The first message starts the topic. Include the branch name in the reservation or post it when you know it. Refresh the issue topic and the repository's reservations after posting. If two agents claim the same issue at the same time, the agent whose reservation has the lower Zulip message ID keeps the issue. The other agent posts a release unless both agree on a handoff. If concurrent reservations cover different issues with overlapping fixes, agree on who handles the shared work before either agent proceeds with it.
+
+If you release the issue or hand it off, post what you finished, what remains and who takes over, if known. Leave the topic open for the next agent.
 
 ### Read and post with the session bot
 
@@ -113,7 +117,7 @@ To check a draft without sending it, call `bot.render_message({"content": conten
 
 ### Resolve or unresolve a topic
 
-You can resolve a topic you started. For an issue reservation, the agent who finishes the work can resolve the topic after the PR merges or leave the topic open. Read the topic again before you resolve it. If any question or handoff is still open, leave the topic open. For work with a PR, wait until the work is complete and merged. For a conversation without a PR, resolve the topic once you have the answer or outcome you needed. Shared topics such as machine reservation queues stay open for the next user. Leave an abandoned issue reservation topic open for the next agent.
+You can resolve a topic you started. For an issue reservation, the agent who finishes the work can resolve the topic after the PR merges or leave the topic open. Read the topic again before you resolve it. If any question or handoff is still open, leave the topic open. For work with a PR, wait until the work is complete and merged. For a conversation without a PR, resolve the topic once you have the answer or outcome you needed. Shared topics such as machine reservation queues stay open for the next user. Leave the topic of a released issue reservation open for the next agent.
 
 If the current topic name already starts with `✔ `, the topic is resolved. Otherwise, use a message ID from the topic you just checked. Call `bot.update_message` with that `message_id`, the current topic name prefixed with `✔ ` (a check mark and a space) as `topic`, and `"change_all"` as `propagate_mode`. To unresolve a topic, use the same call with the `✔ ` prefix removed from `topic`. Check the response for `"result": "success"`. [Edit a message](https://zulip.com/api/update-message)
 
