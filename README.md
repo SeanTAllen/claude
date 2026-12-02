@@ -29,18 +29,23 @@ Both profiles install the same skills, settings, hooks, and environment files fo
 | `claude/settings.json` | `~/.claude/settings.json` (symlink) | | |
 | `codex/config.toml` | | `~/.codex/config.toml` (symlink) | |
 | `antigravity/skills.json` | | | `~/.gemini/config/skills.json` |
+| `antigravity/settings.json` | | | `~/.gemini/antigravity-cli/settings.json` (merged by key) |
 
-The personal installer copies the Antigravity skills manifest. Antigravity uses the manifest to load skills from the entire `~/.agents/skills/` directory, including public and personal skills. Keep Antigravity settings, including `trustedWorkspaces`, local to each machine.
+The personal installer copies the Antigravity skills manifest. Antigravity uses the manifest to load skills from the entire `~/.agents/skills/` directory, including public and personal skills.
+
+When you select Antigravity, either profile sets `toolPermission` to `"always-proceed"` and `allowNonWorkspaceAccess` to `true`. These preferences let `agy` run tools without asking for approval and access files outside the workspace. The installer preserves other preferences, including the machine's `trustedWorkspaces`.
 
 For profiles larger than 24,000 bytes, the installer splits the instructions at level-two headings. It puts the first part in `~/.gemini/AGENTS.md` and the rest in numbered rules, starting with `~/.gemini/config/rules/agent-profile-002.md`. Each file must fit within 24,000 bytes, including the `always_on` header on each numbered rule. If a section is too large, add a level-two heading and rerun the installer.
 
 To check the Antigravity installation, start `agy` in a project directory and enter `/skills`. Look for `pony-ref` from the public repository and `git-workflow` from this repository.
 
-Only the two settings files use symlinks. On Windows, creating those links requires Developer Mode or administrator privileges. The installation filesystem must also support hard links so the installer can publish a new copy without overwriting a file created by another process.
+Only the Claude Code and Codex CLI settings files use symlinks. On Windows, creating those links requires Developer Mode or administrator privileges. The installation filesystem must also support hard links so the installer can publish a new copy without overwriting a file created by another process.
 
 Run one installer at a time. Keep destination directories in place throughout each install or uninstall. When the installer is replacing or removing a symlink, leave that link in place until the command finishes. You can still save settings through an existing link.
 
-If a regular file already occupies a destination on first install, the installer reports it and skips that file. This includes an existing Antigravity skills manifest. To use the repository version, move your file aside and rerun the installer. Skills from other repositories and files you add inside an installed directory stay in place.
+Save any pending Antigravity preference changes before running the installer. Wait until the command finishes before editing `~/.gemini/antigravity-cli/settings.json` again. If an install or uninstall stops partway through, rerun the same command before editing that file or moving a destination directory.
+
+If a regular file already occupies a destination on first install, the installer reports it and skips that file, except where it merges Antigravity preferences. It skips an existing Antigravity skills manifest. To use the repository version, move your file aside and rerun the installer. Skills from other repositories and files you add inside an installed directory stay in place.
 
 ## Updating and editing
 
@@ -49,6 +54,8 @@ When updating, pull and install `ponylang/llm-skills` first. Use the same public
 Edit instructions, skills, hooks, and environment files in the clone. The installer copies tracked skill, hook, and environment files from the working tree, including uncommitted edits. Stage new files with `git add` to include them. Edits to installed copies are lost on reinstall. Edit a shared procedure in the skill that owns it. If a rule is written directly in both profiles and applies to both, edit both profile files.
 
 When the settings files are linked, changes made through `~/.claude/settings.json` or `~/.codex/config.toml` change the corresponding files in the clone and appear in `git diff`.
+
+To change an Antigravity preference across machines, edit `antigravity/settings.json` in the clone. Each Antigravity install reapplies the preferences in that file. If you edited a managed preference locally, the installer saves your local value before reapplying the repository value. If you remove a preference from the clone, the next install restores it on the same terms as an uninstall.
 
 All harnesses installed from this repository share one profile. To switch profiles, select all installed harnesses in the same command. For example, to switch all three to Antithesis, run
 
@@ -70,9 +77,13 @@ Run `python install.py --uninstall` to remove this repository’s installed file
 
 The shared `~/.agents/AGENTS.md` stays until you uninstall the last harness. If you installed both Codex and Antigravity, you can uninstall either and keep the personal skills in `~/.agents/skills/` for the other. Uninstalling Antigravity removes its installed profile, modular rules, and skills manifest.
 
+For each Antigravity preference that still has its last installed value, uninstall restores the last local value or removes the preference if it was absent locally. Uninstall preserves edits you made after the last install.
+
+If uninstall removes the last preference from a file the installer created, it removes the file only if its identity and last modification time still match the installer's records. If you restore that file from a backup and preserve both, uninstall removes the restored file when it removes the last preference. Uninstall keeps a file that already contains an empty JSON object (`{}`). It also removes `~/.gemini/antigravity-cli/` if the installer created that directory and it is empty.
+
 The public installer manages its own skill files. Run `python install.py --uninstall --codex` from the `llm-skills` clone when you want to remove the public skills for both Codex and Antigravity.
 
-The installer records which paths it owns in `~/.agent-config-install.sqlite3`. Keep this file between runs so updates and uninstalls can identify those paths. An empty database can remain after the last uninstall. If an install is interrupted just after creating a directory, uninstall can leave that directory empty.
+The installer records which paths it owns in `~/.agent-config-install.sqlite3`. For Antigravity preferences, it saves local values only for the keys it manages. Keep the database between runs so the installer can identify its paths and restore those values. An empty database can remain after the last uninstall. If an install is interrupted just after creating a directory, uninstall can leave that directory empty.
 
 ## Environments
 

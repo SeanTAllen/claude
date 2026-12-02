@@ -19,6 +19,10 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+# Previewing an installation must leave the checkout untouched.
+sys.dont_write_bytecode = True
+import antigravity_settings
+
 PROFILES = ("pony", "antithesis")
 INSTRUCTIONS = {
     "shared": Path(".agents/AGENTS.md"),
@@ -213,6 +217,14 @@ def open_database(path, preview):
             finally:
                 src.close()
     else:
+        if os.name == "posix":
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                mode = stat.S_IMODE(os.fstat(fd).st_mode)
+                if mode & ~0o600:
+                    os.fchmod(fd, mode & 0o600)
+            finally:
+                os.close(fd)
         db = sqlite3.connect(path, isolation_level=None, timeout=30)
     db.execute("CREATE TABLE IF NOT EXISTS files "
                "(scope TEXT, path TEXT PRIMARY KEY, kind TEXT)")
@@ -670,6 +682,9 @@ class Installation:
             if consumers:
                 batches[consumers[0]].insert(0, "agent-skills")
             batches[names[0]].insert(0, "shared")
+        preferences = None
+        if "antigravity" in names:
+            preferences = antigravity_settings.Preferences(self, args.uninstall)
         assets = [] if args.uninstall else tracked_assets(self.repo, names)
         layouts = {}
         for scope in (scope for batch in batches.values() for scope in batch):
@@ -702,10 +717,10 @@ class Installation:
                 )
         for name, scopes in batches.items():
             for scope in scopes:
-                self.apply_scope(scope, layouts[scope], args)
-            self.record_profile(name, args)
+                self.apply_scope(scope, layouts[scope], args, preferences)
+            self.record_profile(name, args, preferences)
 
-    def apply_scope(self, scope, desired, args):
+    def apply_scope(self, scope, desired, args, preferences):
         staged = self.db.execute(
             "SELECT path, token, operation FROM staged WHERE scope = ?", (scope,)
         ).fetchall()
@@ -716,10 +731,12 @@ class Installation:
         self.remove_obsolete(scope, desired)
         if not args.uninstall:
             self.copy(scope, desired, args.profile)
+        if scope == "antigravity":
+            preferences.apply()
         if scope in SETTINGS:
             self.settings(scope, args.uninstall)
 
-    def record_profile(self, scope, args):
+    def record_profile(self, scope, args, preferences):
         linked = False
         if scope in SETTINGS:
             settings = self.home / SETTINGS[scope]
@@ -727,7 +744,8 @@ class Installation:
                 self.repo / scope / settings.name
             )
         owns_skills = scope in SHARED_SKILL_USERS and installed_paths(self.db, "agent-skills")
-        if args.uninstall or not (linked or owns_skills or installed_paths(self.db, scope)):
+        owns_preferences = scope == "antigravity" and preferences.load("owned")
+        if args.uninstall or not (linked or owns_skills or owns_preferences or installed_paths(self.db, scope)):
             self.db.execute("DELETE FROM profiles WHERE scope = ?", (scope,))
         else:
             self.db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)", (scope, args.profile))
