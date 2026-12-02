@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install personal agent instructions, skills and settings for Claude and Codex."""
+"""Install personal instructions, skills and settings for Claude Code, Codex CLI and Antigravity CLI."""
 
 from __future__ import annotations
 
@@ -7,11 +7,13 @@ import argparse
 import errno
 import filecmp
 import os
+import re
 import shutil
 import sqlite3
 import stat
 import subprocess
 import sys
+import tempfile
 import uuid
 from collections import Counter
 from dataclasses import dataclass
@@ -22,24 +24,31 @@ INSTRUCTIONS = {
     "shared": Path(".agents/AGENTS.md"),
     "claude": Path(".claude/CLAUDE.md"),
     "codex": Path(".codex/AGENTS.md"),
+    "antigravity": Path(".gemini/AGENTS.md"),
 }
 SETTINGS = {
     "claude": Path(".claude/settings.json"),
     "codex": Path(".codex/config.toml"),
 }
-SKILLS = {"claude": Path(".claude/skills"), "codex": Path(".agents/skills")}
+HARNESSES = ("claude", "codex", "antigravity")
+SHARED_SKILL_USERS = {"codex", "antigravity"}
+SKILLS = {"claude": Path(".claude/skills"), "agent-skills": Path(".agents/skills")}
+MANIFEST = Path(".gemini/config/skills.json")
+RULES = Path(".gemini/config/rules")
+RULE_LIMIT = 24_000
+RULE_HEADER = b"---\ntrigger: always_on\n---\n"
 STATE_NAME = ".agent-config-install.sqlite3"
 
 
 def arguments():
     parser = argparse.ArgumentParser(
         description=__doc__, allow_abbrev=False,
-        epilog="Without --claude or --codex, select Claude if ~/.claude is a directory "
-               "and Codex if either ~/.codex or ~/.agents is a directory.",
+        epilog="Detect ~/.gemini/antigravity-cli, ~/.claude and ~/.codex by default. "
+               "Also recognize ~/.agents as Codex when Antigravity is absent.",
     )
     parser.add_argument("--profile", choices=PROFILES,
                         help="instruction profile (required for installation)")
-    for name in SETTINGS:
+    for name in HARNESSES:
         parser.add_argument(f"--{name}", action="store_true",
                             help=f"select {name} explicitly")
     parser.add_argument("--dry-run", action="store_true", help="preview changes")
@@ -75,20 +84,62 @@ def under(path, parent):
     return path == parent or parent in path.parents
 
 
-def roots(scope):
-    if scope == "shared":
-        return [INSTRUCTIONS[scope]]
-    result = [INSTRUCTIONS[scope], SKILLS[scope]]
-    if scope == "claude":
-        result.extend((Path(".claude/hooks"), Path(".claude/environments")))
-    return result
-
-
 def check_record(scope, path):
-    if (scope not in INSTRUCTIONS or path.is_absolute() or path.drive
-            or ".." in path.parts or not any(under(path, root) for root in roots(scope))
-            or path in SKILLS.values()):
+    if scope == "agent-skills":
+        valid = SKILLS[scope] in path.parents
+    elif scope == "antigravity":
+        valid = (path in (INSTRUCTIONS[scope], MANIFEST)
+                 or (path.parent == RULES and re.fullmatch(r"agent-profile-[0-9]{3,}\.md", path.name)))
+    else:
+        valid = path == INSTRUCTIONS.get(scope)
+        if scope == "claude":
+            valid = (valid or SKILLS[scope] in path.parents or
+                     any(under(path, root) for root in (Path(".claude/hooks"), Path(".claude/environments"))))
+    if not valid or path.is_absolute() or path.drive or ".." in path.parts:
         raise ValueError(f"Invalid installed path in {STATE_NAME}: {path}")
+
+
+def antigravity_rules(source, temporary):
+    data = source.read_bytes()
+    primary = INSTRUCTIONS["antigravity"]
+    if len(data) <= RULE_LIMIT:
+        return {primary: source}
+
+    sections = []
+    section = bytearray()
+    fence = b""
+    comment = False
+    for line in data.splitlines(keepends=True):
+        if not fence and not comment and line.startswith(b"## "):
+            sections.append(section)
+            section = bytearray()
+        section.extend(line)
+        marker = re.match(rb"^ {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = b""
+        elif marker and not comment and (marker[1].startswith(b"~") or b"`" not in marker[2]):
+            fence = marker[1]
+        elif comment or re.match(rb"^ {0,3}<!--", line):
+            comment = b"-->" not in line
+    sections.append(section)
+
+    chunks = [bytearray()]
+    for section in sections:
+        if len(chunks[-1]) + len(section) > RULE_LIMIT:
+            if not chunks[-1] or len(section) + len(RULE_HEADER) > RULE_LIMIT:
+                raise ValueError(f"Profile section exceeds Antigravity's {RULE_LIMIT}-byte limit: {source}")
+            chunks.append(bytearray(RULE_HEADER))
+        chunks[-1].extend(section)
+
+    result = {}
+    for number, content in enumerate(chunks, 1):
+        rel = primary if number == 1 else RULES / f"agent-profile-{number:03}.md"
+        part = temporary / rel.name
+        part.write_bytes(content)
+        part.chmod(stat.S_IMODE(source.stat().st_mode))
+        result[rel] = part
+    return result
 
 
 def tracked_assets(repo, names):
@@ -110,9 +161,16 @@ def tracked_assets(repo, names):
     return assets
 
 
-def desired_files(repo, profile, scope, assets):
-    files = {INSTRUCTIONS[scope]: repo / "profiles" / profile / "AGENTS.md"}
-    if scope == "shared":
+def desired_files(repo, profile, scope, assets, temporary):
+    profile_file = repo / "profiles" / profile / "AGENTS.md"
+    files = {}
+    if scope == "antigravity":
+        files = antigravity_rules(profile_file, temporary)
+        files[MANIFEST] = repo / "antigravity/skills.json"
+        return files
+    if scope in INSTRUCTIONS:
+        files[INSTRUCTIONS[scope]] = profile_file
+    if scope not in SKILLS:
         return files
     sources = {Path("skills"): SKILLS[scope]}
     if scope == "claude":
@@ -357,7 +415,9 @@ class Installation:
         self.view = DestinationView(home)
 
     def legacy_sources(self, scope, uninstall=False):
-        items = {INSTRUCTIONS[scope]: [self.repo / "AGENTS.md", self.repo / "CLAUDE.md"]}
+        items = {}
+        if scope in ("shared", "claude", "codex"):
+            items[INSTRUCTIONS[scope]] = [self.repo / "AGENTS.md", self.repo / "CLAUDE.md"]
         if scope == "claude":
             items[Path(".claude/hooks")] = [self.repo / "claude/hooks", self.repo / "hooks"]
             items[Path(".claude/environments")] = [self.repo / "environments"]
@@ -482,7 +542,7 @@ class Installation:
                 print(f"  skip (existing path): {dest}")
         self.finish_staged(scope, rel, token, "copy")
 
-    def copy(self, scope, desired):
+    def copy(self, scope, desired, profile):
         owned = installed_paths(self.db, scope)
         for rel, source in desired.items():
             dest = self.home / rel
@@ -513,7 +573,10 @@ class Installation:
             if info and self.view.matches(info, source):
                 print(f"  up to date: {dest}")
                 continue
-            print(f"  copy: {source} -> {dest}")
+            label = source
+            if scope == "antigravity" and rel != MANIFEST:
+                label = self.repo / "profiles" / profile / "AGENTS.md"
+            print(f"  copy: {label} -> {dest}")
             if self.dry_run:
                 self.view.replace(dest, Entry("file", source))
                 self.remember(scope, rel, "file")
@@ -547,16 +610,34 @@ class Installation:
 
     def legacy_install(self, name):
         sources = self.legacy_sources(name)
-        settings = SETTINGS[name]
-        sources[settings] = [self.repo / name / settings.name, self.repo / settings.name]
+        if name in SETTINGS:
+            settings = SETTINGS[name]
+            sources[settings] = [self.repo / name / settings.name, self.repo / settings.name]
+        if name == "codex":
+            sources.update(self.legacy_sources("agent-skills"))
         for rel, targets in sources.items():
             dest = self.home / rel
             if not self.view.blocked(dest) and self.view.link_target(dest) in targets:
                 return True
         return False
 
+    def detect(self):
+        recorded = {name for name, in self.db.execute("SELECT scope FROM profiles")}
+        agy = "antigravity" in recorded or (self.home / ".gemini/antigravity-cli").is_dir()
+        names = []
+        if (self.home / ".claude").is_dir() or "claude" in recorded:
+            names.append("claude")
+        if ("codex" in recorded or (self.home / ".codex").is_dir()
+                or ((self.home / ".agents").is_dir() and (not agy or self.legacy_install("codex")))):
+            names.append("codex")
+        if agy:
+            names.append("antigravity")
+        return names
+
     def check_selection(self, names, args):
-        for name in SETTINGS:
+        peers = set()
+        conflict = False
+        for name in HARNESSES:
             if name in names:
                 continue
             row = self.db.execute("SELECT profile FROM profiles WHERE scope = ?", (name,)).fetchone()
@@ -569,31 +650,48 @@ class Installation:
             else:
                 continue
             if not args.uninstall and profile != args.profile:
-                raise ValueError("To switch or recover profiles, select both installed harnesses "
-                                 "with --claude --codex.")
-            return True
-        return False
+                conflict = True
+            peers.add(name)
+        if conflict:
+            flags = " ".join(f"--{name}" for name in HARNESSES if name in names or name in peers)
+            raise ValueError(f"To switch or recover profiles, select the installed harnesses with {flags}.")
+        return peers
 
-    def run(self, names, args):
-        has_peer = self.check_selection(names, args)
-        scopes = list(names)
-        if not args.uninstall:
-            scopes.insert(0, "shared")
-        elif not has_peer:
-            scopes.append("shared")
+    def run(self, names, args, temporary):
+        peers = self.check_selection(names, args)
+        batches = {name: [name] for name in names}
+        consumers = [name for name in names if name in SHARED_SKILL_USERS]
+        if args.uninstall:
+            if consumers and not SHARED_SKILL_USERS.intersection(peers):
+                batches[consumers[-1]].append("agent-skills")
+            if not peers:
+                batches[names[-1]].append("shared")
+        else:
+            if consumers:
+                batches[consumers[0]].insert(0, "agent-skills")
+            batches[names[0]].insert(0, "shared")
         assets = [] if args.uninstall else tracked_assets(self.repo, names)
         layouts = {}
-        for scope in scopes:
-            desired = {} if args.uninstall else desired_files(self.repo, args.profile, scope, assets)
-            if desired and not desired[INSTRUCTIONS[scope]].is_file():
+        for scope in (scope for batch in batches.values() for scope in batch):
+            desired = {} if args.uninstall else desired_files(self.repo, args.profile, scope, assets, temporary)
+            if not args.uninstall and scope in INSTRUCTIONS and not desired[INSTRUCTIONS[scope]].is_file():
                 raise ValueError(f"Missing instruction file: {desired[INSTRUCTIONS[scope]]}")
-            if desired and scope in SETTINGS:
+            if not args.uninstall and scope == "antigravity" and not desired[MANIFEST].is_file():
+                raise ValueError(f"Missing manifest: {desired[MANIFEST]}")
+            if not args.uninstall and scope in SETTINGS:
                 settings = self.repo / scope / SETTINGS[scope].name
                 if not settings.is_file():
                     raise ValueError(f"Missing settings file: {settings}")
             layouts[scope] = desired
+        with self.db:
+            self.db.execute("BEGIN")
+            if "codex" in peers and "agent-skills" in layouts:
+                self.db.execute("INSERT OR IGNORE INTO profiles VALUES ('codex', 'pony')")
+            for table in ("files", "staged"):
+                self.db.execute(f"UPDATE {table} SET scope = 'agent-skills' "
+                                "WHERE scope = 'codex' AND path GLOB '.agents/skills/*'")
         if not args.uninstall:
-            # A crash can leave the three instruction copies on different
+            # A crash can leave the instruction copies on different
             # profiles. A targeted retry must include any unfinished peer.
             with self.db:
                 self.db.execute("BEGIN")
@@ -602,55 +700,62 @@ class Installation:
                     "ON CONFLICT(scope) DO UPDATE SET profile = NULL WHERE profile IS NOT ?",
                     [(name, args.profile) for name in names],
                 )
-        for scope, desired in layouts.items():
-            staged = self.db.execute(
-                "SELECT path, token, operation FROM staged WHERE scope = ?", (scope,)
-            ).fetchall()
-            for path, token, operation in staged:
-                self.finish_staged(scope, Path(path), token, operation)
-            print(f"{scope}:")
-            self.drop_legacy_links(scope, args.uninstall)
-            self.remove_obsolete(scope, desired)
-            if not args.uninstall:
-                self.copy(scope, desired)
-            if scope in SETTINGS:
-                self.settings(scope, args.uninstall)
-                settings = self.home / SETTINGS[scope]
-                linked = not self.view.blocked(settings) and self.view.link_target(settings) == (
-                    self.repo / scope / settings.name
-                )
-                if args.uninstall or not (linked or installed_paths(self.db, scope)):
-                    self.db.execute("DELETE FROM profiles WHERE scope = ?", (scope,))
-                else:
-                    self.db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)",
-                                    (scope, args.profile))
+        for name, scopes in batches.items():
+            for scope in scopes:
+                self.apply_scope(scope, layouts[scope], args)
+            self.record_profile(name, args)
+
+    def apply_scope(self, scope, desired, args):
+        staged = self.db.execute(
+            "SELECT path, token, operation FROM staged WHERE scope = ?", (scope,)
+        ).fetchall()
+        for path, token, operation in staged:
+            self.finish_staged(scope, Path(path), token, operation)
+        print(f"{scope}:")
+        self.drop_legacy_links(scope, args.uninstall)
+        self.remove_obsolete(scope, desired)
+        if not args.uninstall:
+            self.copy(scope, desired, args.profile)
+        if scope in SETTINGS:
+            self.settings(scope, args.uninstall)
+
+    def record_profile(self, scope, args):
+        linked = False
+        if scope in SETTINGS:
+            settings = self.home / SETTINGS[scope]
+            linked = not self.view.blocked(settings) and self.view.link_target(settings) == (
+                self.repo / scope / settings.name
+            )
+        owns_skills = scope in SHARED_SKILL_USERS and installed_paths(self.db, "agent-skills")
+        if args.uninstall or not (linked or owns_skills or installed_paths(self.db, scope)):
+            self.db.execute("DELETE FROM profiles WHERE scope = ?", (scope,))
+        else:
+            self.db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)", (scope, args.profile))
 
 
 def main():
     args = arguments()
     home = Path.home().resolve()
     repo = Path(__file__).resolve().parent
-    names = [name for name in SETTINGS if getattr(args, name)]
-    if not names:
-        names = [name for name in SETTINGS if (home / f".{name}").is_dir()
-                 or (name == "codex" and (home / ".agents").is_dir())]
-    if not names:
-        print("No supported harness detected. Pass --claude and/or --codex to select one.")
-        return
-    if args.dry_run:
-        print("DRY RUN (no changes will be made)")
+    names = [name for name in HARNESSES if getattr(args, name)]
     path = home / STATE_NAME
-    # Rejecting a profile switch must leave a legacy-only install untouched.
-    if not path.exists() and not args.dry_run:
+    if not names or not path.exists():
         preview = open_database(path, preview=True)
         try:
             current = Installation(repo, home, preview, True)
+            names = names or current.detect()
+            if not names:
+                print("No supported harness detected. Pass --claude, --codex or --antigravity.")
+                return
             current.check_selection(names, args)
         finally:
             preview.close()
+    if args.dry_run:
+        print("DRY RUN (no changes will be made)")
     db = open_database(path, args.dry_run)
     try:
-        Installation(repo, home, db, args.dry_run).run(names, args)
+        with tempfile.TemporaryDirectory() as temporary:
+            Installation(repo, home, db, args.dry_run).run(names, args, Path(temporary))
     finally:
         db.close()
 
