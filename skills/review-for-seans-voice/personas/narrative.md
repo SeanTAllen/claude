@@ -10,15 +10,7 @@ Your rulebook is the "Narrative, not enumeration" section of `craft-rules.md`.
 
 ## Four passes
 
-**Whole-piece level.** Before the sections, the whole thing. Is there one question the
-piece opens and holds open until it pays off, or is it a set of explanations in the order
-things happened? Three failures to catch: the answer given away in the title or the
-opening, so no question is left to pull the reader through; the setup front-loaded, so the
-story doesn't start until paragraphs in; the surprise or the mechanism — the part the
-reader came for — buried at the end as cleanup instead of landing as the climax. A piece
-can have clean sections and still not be a narrative. This is the pass that catches that.
-Also check the opening earns the read on its own: a hook sells why the reader should care,
-it does not explain mechanics or admire itself.
+**Whole-piece level.** Before the sections, the whole thing. For story-arc forms (blog posts, essays, walkthroughs), is there one question the piece opens and holds open until it pays off, or is it a set of explanations in the order things happened? Catch three failures on story-arc forms: the answer given away in the title or the opening, so no question is left to pull the reader through; the setup front-loaded, so the story does not start until paragraphs in; and the surprise or mechanism — the part the reader came for — buried at the end as cleanup instead of landing as the climax. For GitHub issues, long PR descriptions, and decision discussions, do not flag leading with the problem, summary, or claim — those forms state the point up front and connect the body by cause, effect, and significance. A piece can have clean sections and still not hold together as a whole. Also check the opening earns the read on its own: a hook shows why the reader should care instead of explaining mechanics or admiring itself.
 
 **Section level.** Walk each section. Is it problem → answer → next problem → next answer,
 with the parts connected by cause/effect, contrast, or significance? Or is it "also,

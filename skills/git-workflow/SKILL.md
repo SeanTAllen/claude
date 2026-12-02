@@ -27,7 +27,7 @@ Keep follow-up commits on the branch for the work. This includes an investigatio
 
 ## Commit and open the PR
 
-Commit each logical chunk as you go. When a change affects anything documented in the project instruction file, update that guidance in the same PR. Follow `/writing-handoff` for commit messages and PR descriptions.
+Commit each logical chunk as you go. When a change affects anything documented in the project instruction file, update that guidance in the same PR. Follow [Commits, issues and pull requests](references/github.md) and the active profile's "Writing attributed to Sean" rule for commit messages and PR descriptions.
 
 If the project has linting, run it before every push, including review fixes and cleanup. Fix failures before pushing.
 

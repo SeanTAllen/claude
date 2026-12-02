@@ -86,9 +86,7 @@ discussion, summarize and point — don't reproduce the linked thing's content. 
 that links to the full write-up should be a tight summary, not a second copy of it. Most
 of the work is done by the thing you linked.
 
-**Right altitude for the artifact.** A commit message is "why," not a tour. An LWIP
-highlight is a paragraph, not the linked post. Cut filler. Every prop earns its place (see
-Narrative, prop level).
+**Right altitude for the artifact.** In a long PR description, summarize why the change matters instead of giving a file-by-file tour of the diff. An LWIP highlight is a paragraph, not the linked post. Cut filler. Every prop earns its place (see Narrative, prop level).
 
 ---
 

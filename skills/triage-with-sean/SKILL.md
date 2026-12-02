@@ -23,7 +23,7 @@ Get Sean's explicit approval for each public API choice. Use an existing approva
 
 ## Leave an implementable issue comment
 
-Follow [writing handoff](../writing-handoff/SKILL.md) for comments posted on Sean's behalf. Preserve the original report and contributors' words. Add a self-contained comment that describes the current API, the agreed interface and its observable behavior. Include relevant errors and effects on existing callers. Give an example API call and the result the implementer should test for. Identify the exact choices Sean approved and any choices still open. Link relevant public sources, including the design Discussion when applicable. Keep private transcripts out of the comment.
+Follow the active profile's "Writing attributed to Sean" rule for comments posted on Sean's behalf. Preserve the original report and contributors' words. Add a self-contained comment that describes the current API, the agreed interface and its observable behavior. Include relevant errors and effects on existing callers. Give an example API call and the result the implementer should test for. Identify the exact choices Sean approved and any choices still open. Link relevant public sources, including the design Discussion when applicable. Keep private transcripts out of the comment.
 
 Read the comment as the person who will implement the issue. Can you write the change and test its behavior without guessing what Sean meant? Resolve any gap with the available evidence or with Sean. If Sean defers a decision, name the choice that remains open.
 

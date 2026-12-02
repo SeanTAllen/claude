@@ -12,7 +12,7 @@ Load `/how-to-write` first. Outline the narrative, write it plain, examine the s
 
 ## Voice foundation
 
-Use the Routing section of `/writing-handoff` to select the style for the post. Use that style and its references for calibration, drafting, self-audit and review.
+Follow the active profile's "Writing attributed to Sean" rule to select the style for the post. Use that style and its references for calibration, drafting, self-audit and review.
 
 ## The core principle
 
@@ -255,7 +255,7 @@ audit was skipped or rushed.
 
 ## Review pass
 
-After `principle-review`, follow the handoff’s review instructions for the selected style. Check the post’s claims against its sources, including linked posts, release notes and the originating issue or discussion. Run the applicable checks in [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent).
+After `/principle-review`, run `/review-for-seans-voice` when writing in Sean's voice (or review against the project's rules, references, and review instructions if the project specifies another voice). Check the post's claims against its sources, including linked posts, release notes and the originating issue or discussion. Run the applicable checks in [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent).
 
 ## Workflow steps
 

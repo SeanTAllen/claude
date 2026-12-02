@@ -1,12 +1,12 @@
 ---
 name: review-for-seans-voice
-description: Ensemble review of prose written in Sean's voice — blog posts, LWIP, GitHub discussions and issues, commit messages, PR comments and descriptions. Runs lens personas in parallel, checks the draft against seans-voice and the craft rules, and returns Fix/Park findings. Load after a draft exists, before it ships.
+description: Ensemble review of long-form prose written in Sean's voice — blog posts, LWIP, essays, announcements, and GitHub discussions, issues, or PR descriptions with more than 5 prose paragraphs. Runs lens personas in parallel, checks the draft against seans-voice and the craft rules, and returns Fix/Park findings. Load after a long-form draft exists, before it ships.
 disable-model-invocation: false
 ---
 
 # Review for Sean's Voice
 
-This review supplements the form’s own review. Give reviewers the project instructions that apply to the draft, such as a commit subject format. For other styles, use the review instructions in `/writing-handoff`.
+This review supplements the form's own review. Give reviewers the project instructions that apply to the draft. If a project specifies another voice, review the draft against that project's rules, references, and review instructions instead.
 
 This skill has **no dependency on any ponylang/pony skill** — Sean writes personal
 prose that must load only Sean-world skills. All the ensemble mechanics it needs are
@@ -14,86 +14,55 @@ inlined below; nothing is loaded from `pony-ensemble` / `pony-synthesize`.
 
 ## When to run
 
-If you selected Sean's voice for public text under `/writing-handoff`, run this review before publication. Review just that passage when it is part of a larger document, such as a signed introduction to a README. Other examples include:
+Run this review before publication on long-form prose written in Sean's voice under the active profile's "Writing attributed to Sean" rule. When Sean's prose is a signed passage inside a larger document (such as a signed introduction to a README), review only that passage.
 
-- Blog posts — personal (seantallen.com) and LWIP / ponylang.
-- GitHub discussions, discussion comments and issue bodies.
-- Commit messages.
-- PR comments and PR descriptions.
-- Public announcements.
+Count the draft's **prose paragraphs**: blank-line-separated blocks of running prose. Do not count fenced code blocks, YAML/metadata, headings, tables, blockquotes, or short bullets. If a draft's main body consists of multi-sentence prose list items, count each multi-sentence prose item as a paragraph.
+
+```
+PARAGRAPH_THRESHOLD = 5
+```
+
+- **Always run (full review):** Blog posts (personal on `seantallen.com` and LWIP / ponylang), essays, and public announcements.
+- **Run when > 5 prose paragraphs (or when Sean asks):** GitHub discussions, discussion comments, issues (bodies and substantial comments), PR descriptions, and signed passages inside larger documents.
+- **Skip this review:** Commit messages, PR comments, and discussions, issues, PR descriptions, or signed passages with 5 or fewer prose paragraphs (unless Sean asks). For skipped artifacts, follow `/seans-voice`, verify claims directly against their sources, and run the applicable checks in [Mechanical pre-check](#mechanical-pre-check-scripted-not-an-agent).
+
+`PARAGRAPH_THRESHOLD` is one line so you can change it (or run this review explicitly) when the paragraph count does not fit the artifact. Sean or the agent can also run a manual **lightweight** ensemble (Voice, Agency, Narrative, and Content-honesty — plus conditional Accuracy when the draft has code or technical claims) as an override when a mid-size draft warrants lighter coverage than the full ensemble. Provide the source bundle to Content-honesty in lightweight mode.
 
 ## Two rulebooks this skill reads
 
-- **`seans-voice`** — the voice rulebook. The Voice persona reads it in full.
-- **`references/craft-rules.md`** (alongside this skill) — the non-voice craft rules
-  (narrative, reader-orientation, tightness, content-honesty/source-fidelity). The
-  other four personas read the relevant sections.
-
-## Mode selection by size
-
-Count the draft's **prose paragraphs**: blank-line-separated blocks of running prose.
-Do not count fenced code blocks, YAML/metadata, headings, or list items. A commit
-message's subject line and a trailer block (`Closes #N`) are not prose paragraphs.
-
-```
-PARAGRAPH_THRESHOLD = 2
-```
-
-- **> 2 prose paragraphs → full review.** The six-lens ensemble below — seven when the
-  draft has code or technical claims, where the conditional Accuracy lens joins.
-- **≤ 2 prose paragraphs → cheap inline pass.** No subagents. The orchestrator reads
-  the draft once against `seans-voice` and the content-honesty section of
-  `craft-rules.md`, plus the mechanical pre-check, and returns Fix/Park findings
-  directly. This is the path for most commit messages and short PR comments.
-
-`PARAGRAPH_THRESHOLD` is one line on purpose — move it (or switch a specific run to
-full) when the size heuristic misjudges an artifact. A manual **lightweight** ensemble
-(Voice + Agency + Narrative + Content-honesty only) is also available as an override when a
-mid-size artifact wants more than the inline pass but not the full ensemble
-(Content-honesty still needs its source bundle).
+- **`/seans-voice`** — the voice rulebook. The Voice persona reads it in full.
+- **`references/craft-rules.md`** (alongside this skill) — the non-voice craft rules (narrative, reader-orientation, tightness, content-honesty/source-fidelity). The Narrative, Orientation, Tightness, and Content-honesty personas read their relevant sections.
 
 ## Source bundle
 
-The content-honesty persona can only catch invented claims and flattened source voice if
-it has the source, and the tightness persona can only catch reproduced-source the same
-way. Assemble it per artifact and hand it to **both** of those personas (the voice,
-narrative, and orientation personas work from the draft and their rulebook):
+The content-honesty persona can only catch invented claims and flattened source voice if it has the source, and the tightness persona can only catch reproduced-source the same way. Assemble the source bundle per artifact and hand it to **both** of those personas (in lightweight mode, hand it to Content-honesty):
 
 | Artifact | Source bundle |
 |---|---|
 | LWIP | the rotated issue + all its comments; linked prior LWIP/blog posts; release notes (`gh release view`) |
-| personal / feature blog post | linked posts; release notes / `gh release view`; the originating discussion or issue |
-| GitHub discussion / issue | the related issues/PRs and any doc it responds to |
-| standalone announcement | the decision record, event details or release notes for what Sean is announcing |
-| commit message | the diff (`git show` / `git diff`) |
-| PR comment / PR description | the diff + the thread or review it answers |
+| personal / feature blog post or essay | linked posts; release notes / `gh release view`; the originating discussion or issue |
+| public announcement | the decision record, event details or release notes for what Sean is announcing |
+| long-form GitHub discussion / discussion comment | the related issues/PRs and any doc it responds to |
+| long-form GitHub issue (body or comment) | the related issues/PRs, code or docs cited, and `references/github.md` in `/git-workflow` |
+| long-form PR description | the diff, the related thread or review, and `references/github.md` in `/git-workflow` |
+| signed passage in a larger document | the surrounding document and any source material the passage cites |
 
-Use unvetted issues and discussions for facts. Choose examples of Sean's wording from sources he has vetted for voice (see `seans-voice`, "ask before voice source").
+Use unvetted issues and discussions for facts. Choose examples of Sean's wording from sources he has vetted for voice (see `/seans-voice`, "ask before voice source").
 
 ## Mechanical pre-check (scripted, not an agent)
 
 Check that each link points to what its text describes. For prose in a website repository with a cspell configuration and a buildable site, run cspell on the file and build the site (for example, `mkdocs build --strict`). These checks apply in every voice.
 
-For Sean's voice, also count em dashes and flag heavy use. For another project voice, follow its punctuation rules. When running the full review, complete these checks before spawning personas and include the results in synthesis.
+For Sean's voice, also count em dashes and flag heavy use. For another project voice, follow its punctuation rules. When running this ensemble, complete these checks before spawning personas and include the results in synthesis.
 
-## Full process
+## Ensemble process
 
-1. **Identify the artifact and assemble the source bundle** (tables above).
+1. **Identify the artifact and assemble the source bundle** (table above).
 2. **Run the mechanical pre-check.** Capture results.
-3. **Make an evidence dir:** `~/tmp/voice-review-<timestamp>/`. Each persona writes its
-   detailed evidence to a file there; pass the path in the prompt.
-4. **Spawn the lens personas in parallel**, each a fresh-context subagent using `claude-opus-4-6` if the session uses an Anthropic model, otherwise your most capable available model. Six always run: Voice, Agency, Narrative, Orientation, Tightness,
-   Content-honesty. A seventh, **Accuracy**, joins **only when the draft has code or makes
-   technical/behavioral claims about a system** (a feature post, an architecture
-   walkthrough); skip it for an essay or opinion piece with nothing to verify. Each prompt
-   includes:
+3. **Make an evidence dir:** `~/tmp/voice-review-<timestamp>/`. Each persona writes its detailed evidence to a file there; pass the path in the prompt.
+4. **Spawn the lens personas in parallel**, each a fresh-context subagent using `claude-opus-4-6` if the session uses an Anthropic model, otherwise your most capable available model. Full review runs six lenses: Voice, Agency, Narrative, Orientation, Tightness, and Content-honesty. Lightweight mode runs four lenses: Voice, Agency, Narrative, and Content-honesty. In both modes, **Accuracy** joins **only when the draft has code or makes technical/behavioral claims about a system** (a feature post, an architecture walkthrough, or a technical issue or PR description); skip it for an essay or opinion piece with nothing to verify. Each prompt includes:
    - The persona document, read from `personas/<lens>.md`.
-   - Its rulebook slice: the **Voice** persona gets the full `seans-voice` content; the
-     Narrative, Orientation, Tightness, and Content-honesty personas get the relevant
-     sections of `references/craft-rules.md`. The **Agency** persona needs no rulebook
-     slice — its rule is self-contained in its persona doc, and it works from the draft
-     alone. The **Accuracy** persona reads the actual source instead — it checks against
-     ground truth, not a rulebook.
+   - Its rulebook slice: the **Voice** persona gets the full `/seans-voice` content; the Narrative, Orientation, Tightness, and Content-honesty personas get the relevant sections of `references/craft-rules.md`. When reviewing a GitHub issue or PR description, also include `references/github.md` from `/git-workflow`. The **Agency** persona needs no rulebook slice — its rule is self-contained in its persona doc, and it works from the draft alone. The **Accuracy** persona reads the actual source instead — it checks against ground truth, not a rulebook.
    - The draft in full.
    - For the **Voice** persona: 2–3 of Sean's real posts from
      `~/code/seantallen/seantallen.com/content/posts/` for calibration (read them and
@@ -177,12 +146,14 @@ Categorize every finding. Nothing is silently dropped.
   exact failure this skill exists to prevent (an invented POV shipped as Sean's). Batch
   parked items and present them as questions.
 
-When run inside a drafting skill's pipeline: apply the Fix items, list the Park items where the active profile says to talk to Sean, and proceed. When run standalone: return both lists.
+When run inside a drafting skill's pipeline: apply the Fix items and list the Park findings on the active profile's channel. Proceed only when the next step does not publish live (for example, opening a PR for review). Resolve Park findings before posting a GitHub issue, Discussion, or public PR description directly. When run standalone: return both lists.
+
+In autonomous mode, do not ship an unresolved Park finding as final. When plain verifiable facts stand on their own, reduce the questioned framing, POV, or flourish to plain facts and log that decision. When the questioned framing or a structural section call is load-bearing, ask Sean on the active profile's channel: wait before posting a direct-publish artifact, or follow `/autonomous-mode` (`do not merge` / draft PR) for a PR-delivered post.
 
 ## Output format
 
 ```
-## Voice review — <artifact>  (<full | inline pass>, N findings)
+## Voice review — <artifact>  (<full | lightweight>, N findings)
 
 ### Applied (Fix)
 - <quote> → <change>  [lens]

@@ -57,9 +57,9 @@ For a feature in a project with an examples directory, include a step in the pla
 
 **"Why" asks for the reason, not the mechanism**: When Sean asks "why is X like this?", answer with the reason X is justified — not a restatement of the fact, not how the mechanism works, not the history of how it got there. Check the justification before giving it. If there's no reason — an inherited shape you never questioned — say so plainly and expect to clean it up; don't defend it.
 
-Before writing anything on Sean’s behalf, including a short commit message or code comment, load `/writing-handoff`.
+**Writing attributed to Sean**: For prose attributed to Sean (blog posts, LWIP, GitHub issues, discussions, PRs, comments, commit messages, and announcements), follow the project's style instructions first; use `/seans-voice` unless the project specifies a different voice. Load `/how-to-write` and any form skill (`/blog-post`, `/sean-lwip`) for narrative prose. Follow `references/github.md` in `/git-workflow` for commit messages, PR descriptions, and issue bodies. For long-form pieces, run `/review-for-seans-voice` when writing in Sean's voice, or review against the project's rules and references otherwise.
 
-**Other new prose**. Use ASD-STE100 Simplified Technical English unless the project specifies otherwise. Write one idea per sentence. Use the active voice. Use the present tense when it is accurate. Give each technical term one meaning. Use the same term for the same thing throughout. For example, change “The worker is started by the scheduler” to “The scheduler starts the worker.”
+**Other new prose**: Use ASD-STE100 Simplified Technical English unless the project specifies otherwise. Write one idea per sentence. Use the active voice. Use the present tense when it is accurate. Give each technical term one meaning. Use the same term for the same thing throughout. For example, change “The worker is started by the scheduler” to “The scheduler starts the worker.” For code comments, docstrings, release notes, and READMEs, also follow `/pony-prose`. For code comments and docstrings, also follow `/pony-comments`.
 
 **Don't solicit feedback unless told to**: When writing anything posted on Sean's behalf, never include "I want feedback," "let me know what you think," or any invitation to review unless Sean explicitly says to include it.
 
@@ -119,7 +119,7 @@ Load `/local-development-environments` when choosing or connecting to a developm
 
 ## Zulip
 
-**Where to talk to Sean**: Talk to Sean on internal Zulip (Pony Development) unless he tells you otherwise. Post questions, parked items, review disputes, status updates and decision-log entries in the topic for the work. Write one line in the CLI pointing to the topic on your first post there, and before you wait for a reply, stop early, or finish. When Sean follows up in the CLI during a task, reply in the CLI. If you and Sean resolve a topic item in the CLI, post the outcome in the topic. Posts to Sean on internal Zulip are not on his behalf, so skip `/writing-handoff`.
+**Where to talk to Sean**: Talk to Sean on internal Zulip (Pony Development) unless he tells you otherwise. Post questions, parked items, review disputes, status updates and decision-log entries in the topic for the work. Write one line in the CLI pointing to the topic on your first post there, and before you wait for a reply, stop early, or finish. When Sean follows up in the CLI during a task, reply in the CLI. If you and Sean resolve a topic item in the CLI, post the outcome in the topic.
 
 When a shared skill, such as `/pony-code-review` or `/pony-docs-review`, says to put parked items in the PR, post them on internal Zulip instead.
 
@@ -139,7 +139,7 @@ These Zulip rules apply to the main session. A subagent reports to its parent an
 
 ## Code Design Principles
 
-Load `/pony-code-principles` before designing, implementing or reviewing software in any language. For this profile, also read `references/additional.md` from that skill. Before writing or changing a code comment or docstring, load `/pony-prose` and `/pony-comments`.
+Load `/pony-code-principles` before designing, implementing or reviewing software in any language. For this profile, also read `references/additional.md` from that skill.
 
 ## Testing
 
