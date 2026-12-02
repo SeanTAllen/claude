@@ -59,6 +59,8 @@ Check the messages for reservations, progress, completion messages, releases and
 
 Post your reservation in the issue topic before you start work. The first message starts the topic. Include the branch name in the reservation or post it when you know it. Refresh the issue topic and the repository's reservations after posting. If two agents claim the same issue at the same time, the agent whose reservation has the lower Zulip message ID keeps the issue. The other agent posts a release unless both agree on a handoff. If concurrent reservations cover different issues with overlapping fixes, agree on who handles the shared work before either agent proceeds with it.
 
+When you reserve an issue to fix a bug, follow the [GitHub assignment procedure](../git-workflow/SKILL.md#assign-an-issue-when-you-take-a-bug-fix) after confirming the reservation. Follow the same procedure before releasing an unfinished fix or handing it off.
+
 If you release the issue or hand it off, post what you finished, what remains and who takes over, if known. Leave the topic open for the next agent.
 
 ### Read and post with the session bot
