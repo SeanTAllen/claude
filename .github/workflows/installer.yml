@@ -5,6 +5,7 @@ on:
       - '.github/workflows/installer.yml'
       - 'AGENTS.md'
       - 'install.py'
+      - 'antigravity_settings.py'
       - 'profiles/**'
       - 'claude/**'
       - 'codex/**'

@@ -1,3 +1,4 @@
+import decimal
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SHARED = ".agents/AGENTS.md"
 ANTIGRAVITY_INSTRUCTIONS = ".gemini/AGENTS.md"
+ANTIGRAVITY_SETTINGS = ".gemini/antigravity-cli/settings.json"
 ANTIGRAVITY_MANIFEST = ".gemini/config/skills.json"
 ANTIGRAVITY_RULES = ".gemini/config/rules"
 INSTRUCTIONS = {"claude": ".claude/CLAUDE.md", "codex": ".codex/AGENTS.md"}
@@ -59,7 +61,8 @@ class InstallerTest(unittest.TestCase):
         self.home.mkdir()
         self.repo = self.root / "repo"
         self.repo.mkdir()
-        shutil.copy2(ROOT / "install.py", self.repo / "install.py")
+        for name in ("install.py", "antigravity_settings.py"):
+            shutil.copy2(ROOT / name, self.repo / name)
         for name in ("profiles", "claude", "codex", "antigravity", "environments"):
             shutil.copytree(ROOT / name, self.repo / name)
         write(self.repo / "skills/one/SKILL.md", b"one")
@@ -71,7 +74,7 @@ class InstallerTest(unittest.TestCase):
         self.git("init", "--quiet")
         self.git("add", "-f", "--", "profiles", "claude/hooks/session-init.py",
                  "claude/settings.json", "codex/config.toml", "antigravity/skills.json",
-                 "environments", "skills")
+                 "antigravity/settings.json", "environments", "skills")
 
     def git(self, *args):
         subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=self.repo,
@@ -143,11 +146,12 @@ class InstallerTest(unittest.TestCase):
                     (self.home / marker).mkdir(parents=True)
                 self.cli("--profile", "pony")
                 self.assertEqual((self.home / SHARED).is_file(), bool(expected))
+                self.assertEqual((self.home / ANTIGRAVITY_SETTINGS).is_file(), "antigravity" in expected)
                 for name, path in {**INSTRUCTIONS, "antigravity": ANTIGRAVITY_INSTRUCTIONS}.items():
                     self.assertEqual((self.home / path).is_file(), name in expected)
 
     def test_antigravity_manifest_and_recorded_detection(self):
-        preferences = self.home / ".gemini/antigravity-cli/settings.json"
+        preferences = self.home / ANTIGRAVITY_SETTINGS
         write(preferences, b'{"theme":"local"}')
         self.cli("--profile", "pony")
         manifest = self.home / ANTIGRAVITY_MANIFEST
@@ -155,7 +159,9 @@ class InstallerTest(unittest.TestCase):
         paths = [(manifest.parent / entry["path"]).resolve() for entry in entries]
         self.assertEqual(paths, [self.home / SKILLS["codex"]])
         self.assertEqual((paths[0] / "one/assets/nested.bin").read_bytes(), bytes(range(256)))
-        self.assertEqual(preferences.read_bytes(), b'{"theme":"local"}')
+        merged = json.loads(preferences.read_bytes())
+        self.assertEqual(merged, {"theme": "local", "toolPermission": "always-proceed", "allowNonWorkspaceAccess": True})
+        self.assertIs(merged["allowNonWorkspaceAccess"], True)
         self.assertFalse((self.home / ".codex").exists())
 
         preferences.unlink()
@@ -279,16 +285,340 @@ class InstallerTest(unittest.TestCase):
             self.assertFalse(os.path.lexists(self.home / path))
 
     def test_antigravity_preserves_existing_instructions_manifest_and_preferences(self):
-        local_paths = (ANTIGRAVITY_INSTRUCTIONS, ANTIGRAVITY_MANIFEST,
-                       ".gemini/antigravity-cli/settings.json", ".gemini/config/rules/local.md")
+        local_paths = (ANTIGRAVITY_INSTRUCTIONS, ANTIGRAVITY_MANIFEST, ".gemini/config/rules/local.md")
+        settings = self.home / ANTIGRAVITY_SETTINGS
+        private_workspace = "/local-only/preference-state-sentinel"
+        local = {"trustedWorkspaces": {private_workspace: "trusted"}, "toolPermission": None}
+        write(settings, json.dumps(local).encode())
         for rel in local_paths:
             write(self.home / rel, rel.encode())
         for args in (("--profile", "antithesis", "--antigravity"), ("--profile", "pony"), ("--uninstall",)):
             self.cli(*args)
             self.assertEqual((self.home / SKILLS["codex"] / "one/SKILL.md").is_file(), "--uninstall" not in args)
             self.assertFalse((self.home / ".codex").exists())
+            expected = local if "--uninstall" in args else {
+                **local, "toolPermission": "always-proceed", "allowNonWorkspaceAccess": True}
+            self.assertEqual(json.loads(settings.read_bytes()), expected)
+            if "--uninstall" not in args:
+                with closing(sqlite3.connect(self.home / ".agent-config-install.sqlite3")) as db:
+                    self.assertNotIn(private_workspace, "\n".join(db.iterdump()))
             for rel in local_paths:
                 self.assertEqual((self.home / rel).read_bytes(), rel.encode())
+
+    def preview_preferences_and_apply(self, path, *args):
+        before = snapshot(self.home)
+        preview = self.cli(*args, "--dry-run")
+        changes = [line for line in actions(preview) if line.endswith(f"managed preferences: {path}")]
+        self.assertEqual(len(changes), 1, preview)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertIn(changes[0], actions(self.cli(*args)))
+
+    def test_antigravity_preferences_alone_record_an_installed_profile(self):
+        self.profile("pony").write_bytes(b"Short profile")
+        settings = self.home / ANTIGRAVITY_SETTINGS
+        settings.parent.mkdir(parents=True)
+        for rel in (ANTIGRAVITY_INSTRUCTIONS, ANTIGRAVITY_MANIFEST, SKILLS["codex"]):
+            write(self.home / rel, b"local")
+        self.cli("--antigravity", "--profile", "pony")
+        self.assertTrue(settings.is_file())
+        conflict = self.cli("--claude", "--profile", "antithesis", success=False)
+        self.assertIn("--antigravity", conflict)
+        self.cli("--antigravity", "--uninstall")
+        self.assertTrue(settings.parent.is_dir())
+        self.assertFalse(settings.exists())
+        self.cli("--claude", "--profile", "antithesis")
+
+    def test_antigravity_preserves_json_number_precision(self):
+        settings = self.home / ANTIGRAVITY_SETTINGS
+        large = b"9" * 4301
+        raw = (b'{"scale":0.000000000000000123456789123456789,'
+               b'"local":{"samples":[0.12345678901234567890123456789,9.8e-400],'
+               b'"zero":-0,"large":' + large + b'}}')
+        expected = json.loads(raw, parse_float=decimal.Decimal, parse_int=str)
+        write(settings, raw)
+        (self.repo / "antigravity/settings.json").write_bytes(b'{"scale":2}')
+        for operation, args in (("install", ("--profile", "pony")), ("uninstall", ("--uninstall",))):
+            with self.subTest(operation=operation):
+                self.cli("--antigravity", *args)
+                data = settings.read_bytes()
+                self.assertRegex(data, rb'"large"\s*:\s*' + large + rb'\s*[,}]')
+                self.assertRegex(data, rb'"zero"\s*:\s*-0\s*[,}]')
+                actual = json.loads(data, parse_float=decimal.Decimal, parse_int=str)
+                self.assertEqual(actual["local"], expected["local"])
+                self.assertEqual(actual["scale"], "2" if operation == "install" else expected["scale"])
+
+    def test_antigravity_preserves_deeply_nested_preferences(self):
+        settings = self.home / ANTIGRAVITY_SETTINGS
+        local = b"[" * 600 + b'"private"' + b"]" * 600
+        original = b'{"child":' * 600 + b'"original"' + b"}" * 600
+        write(settings, b'{"local":' + local + b',"toolPermission":' + original + b"}")
+        self.cli("--antigravity", "--profile", "pony")
+        installed = json.loads(settings.read_bytes())
+        self.assertEqual(installed["toolPermission"], "always-proceed")
+        self.assertEqual(json.dumps(installed["local"], separators=(",", ":")).encode(), local)
+        self.cli("--antigravity", "--uninstall")
+        restored = json.loads(settings.read_bytes())
+        self.assertEqual(json.dumps(restored["local"], separators=(",", ":")).encode(), local)
+        self.assertEqual(json.dumps(restored["toolPermission"], separators=(",", ":")).encode(), original)
+
+    def test_antigravity_preserves_locally_emptied_settings_file(self):
+        settings = self.home / ANTIGRAVITY_SETTINGS
+        self.cli("--antigravity", "--profile", "pony")
+        self.assertTrue(json.loads(settings.read_bytes()))
+        settings.write_bytes(b"{}")
+        self.cli("--antigravity", "--uninstall")
+        self.assertTrue(settings.is_file())
+        self.assertEqual(json.loads(settings.read_bytes()), {})
+
+    def test_antigravity_reapply_and_retire_preferences(self):
+        args = ("--antigravity", "--profile", "pony")
+        settings = self.home / ANTIGRAVITY_SETTINGS
+        source = self.repo / "antigravity/settings.json"
+        write(settings, b'{"toolPermission":"original","allowNonWorkspaceAccess":false}')
+        self.cli(*args)
+        settings.write_text('{"toolPermission":"local edit","theme":"dark"}', encoding="utf-8")
+        source.write_text('{"toolPermission":"updated","allowNonWorkspaceAccess":true}', encoding="utf-8")
+        self.preview_preferences_and_apply(settings, *args)
+        expected = {"toolPermission": "updated", "allowNonWorkspaceAccess": True, "theme": "dark"}
+        self.assertEqual(json.loads(settings.read_bytes()), expected)
+        self.cli(*args)
+        source.write_text('{"allowNonWorkspaceAccess":true}', encoding="utf-8")
+        self.cli(*args)
+        self.assertEqual(json.loads(settings.read_bytes()), {**expected, "toolPermission": "local edit"})
+        self.cli("--antigravity", "--uninstall")
+        self.assertEqual(json.loads(settings.read_bytes()), {"toolPermission": "local edit", "theme": "dark"})
+
+    def test_antigravity_retirement_and_uninstall_preserve_local_edits(self):
+        source = self.repo / "antigravity/settings.json"
+        original = source.read_bytes()
+        for operation in ("retire", "uninstall"):
+            with self.subTest(operation=operation):
+                self.fresh_home(operation)
+                source.write_bytes(original)
+                settings = self.home / ANTIGRAVITY_SETTINGS
+                write(settings, b'{"toolPermission":"ask","allowNonWorkspaceAccess":false}')
+                self.cli("--antigravity", "--profile", "pony")
+                self.assertIs(json.loads(settings.read_bytes())["allowNonWorkspaceAccess"], True)
+                settings.write_bytes(b'{"allowNonWorkspaceAccess":1}')
+                if operation == "retire":
+                    source.write_bytes(b"{}")
+                    self.cli("--antigravity", "--profile", "pony")
+                else:
+                    self.cli("--antigravity", "--uninstall")
+                actual = json.loads(settings.read_bytes())
+                self.assertEqual(actual, {"allowNonWorkspaceAccess": 1})
+                self.assertIs(type(actual["allowNonWorkspaceAccess"]), int)
+
+    def test_antigravity_settings_file_and_marker_ownership(self):
+        cases = ("fresh", "existing marker", "existing file", "new sibling",
+                 "new preference", "replacement", "touched")
+        for case in cases:
+            with self.subTest(case=case):
+                self.fresh_home(case)
+                settings = self.home / ANTIGRAVITY_SETTINGS
+                if case == "existing marker":
+                    settings.parent.mkdir(parents=True)
+                if case == "existing file":
+                    write(settings, b"{}")
+                self.preview_preferences_and_apply(settings, "--antigravity", "--profile", "pony")
+                self.assertFalse(settings.is_symlink())
+                values = json.loads(settings.read_bytes())
+                self.assertEqual(values, {"toolPermission": "always-proceed", "allowNonWorkspaceAccess": True})
+                if case == "new sibling":
+                    write(settings.parent / "personal", b"keep")
+                elif case == "new preference":
+                    settings.write_text(json.dumps({**values, "theme": "dark"}), encoding="utf-8")
+                elif case == "replacement":
+                    replacement = self.root / "new-settings"
+                    replacement.write_bytes(settings.read_bytes())
+                    replacement.replace(settings)
+                elif case == "touched":
+                    original = settings.stat()
+                    os.utime(settings, ns=(original.st_atime_ns, original.st_mtime_ns - 5_000_000_000))
+                    self.assertNotEqual(settings.stat().st_mtime_ns, original.st_mtime_ns)
+                self.preview_preferences_and_apply(settings, "--antigravity", "--uninstall")
+                self.assertEqual(settings.parent.exists(), case != "fresh")
+                self.assertEqual(settings.exists(), case in ("existing file", "new preference", "replacement", "touched"))
+                if case in ("existing file", "replacement", "touched"):
+                    self.assertEqual(json.loads(settings.read_bytes()), {})
+                elif case == "new sibling":
+                    self.assertEqual((settings.parent / "personal").read_bytes(), b"keep")
+                elif case == "new preference":
+                    self.assertEqual(json.loads(settings.read_bytes()), {"theme": "dark"})
+
+    def test_antigravity_preserves_replacement_marker_directory(self):
+        args = ("--antigravity", "--profile", "pony")
+        cases = (("empty", False), ("empty", True), ("copy", False), ("copy", True))
+        for replacement, reinstall in cases:
+            with self.subTest(replacement=replacement, reinstall=reinstall):
+                self.fresh_home(f"{replacement}-{reinstall}")
+                settings = self.home / ANTIGRAVITY_SETTINGS
+                self.cli(*args)
+                moved = self.root / f"original-{replacement}-{reinstall}"
+                settings.parent.rename(moved)
+                if replacement == "copy":
+                    shutil.copytree(moved, settings.parent)
+                    settings.unlink()
+                else:
+                    settings.parent.mkdir()
+                before = snapshot(settings.parent)
+                if reinstall:
+                    self.cli(*args)
+                self.cli("--antigravity", "--uninstall")
+                self.assertTrue(settings.parent.is_dir())
+                self.assertEqual(snapshot(settings.parent), before)
+                self.assertEqual(json.loads((moved / settings.name).read_bytes()),
+                                 {"toolPermission": "always-proceed", "allowNonWorkspaceAccess": True})
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file permissions")
+    def test_antigravity_preference_state_is_private_on_install_and_upgrade(self):
+        args = ("--antigravity", "--profile", "pony")
+        script = """
+import os
+import runpy
+import sys
+
+os.umask(0)
+sys.argv = ["install.py", *sys.argv[1:]]
+runpy.run_path("install.py", run_name="__main__")
+"""
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                self.fresh_home(f"existing-database-{existing}")
+                database = self.home / ".agent-config-install.sqlite3"
+                if existing:
+                    with closing(sqlite3.connect(database)) as db:
+                        db.execute("CREATE TABLE profiles (scope TEXT PRIMARY KEY, profile TEXT)")
+                    database.chmod(0o644)
+                write(self.home / ANTIGRAVITY_SETTINGS, b'{"toolPermission":"local choice"}')
+                before = snapshot(self.home)
+                self.cli(*args, "--dry-run")
+                self.assertEqual(snapshot(self.home), before)
+                result = self.python("-c", script, *args)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(stat.S_IMODE(database.stat().st_mode), 0o600)
+
+    def test_antigravity_settings_detach_hard_links_and_protect_private_values(self):
+        settings = self.home / ANTIGRAVITY_SETTINGS
+        private = b'{"trustedWorkspaces":{"/private/project":"trusted"}}'
+        write(settings, private)
+        settings.chmod(0o600)
+        alias = self.root / "alias"
+        os.link(settings, alias)
+        self.cli("--antigravity", "--profile", "pony")
+        self.assertFalse(settings.samefile(alias))
+        self.assertEqual(alias.read_bytes(), private)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(settings.stat().st_mode), 0o600)
+        self.cli("--antigravity", "--uninstall")
+        self.assertEqual(json.loads(settings.read_bytes()), json.loads(private))
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(settings.stat().st_mode), 0o600)
+            settings.unlink()
+            self.cli("--antigravity", "--profile", "pony")
+            self.assertEqual(stat.S_IMODE(settings.stat().st_mode), 0o600)
+
+    def test_antigravity_rejects_malformed_preferences_before_changing_profiles(self):
+        args = ("--antigravity", "--claude", "--profile")
+        settings = self.home / ANTIGRAVITY_SETTINGS
+        source = self.repo / "antigravity/settings.json"
+        write(settings, b'{"toolPermission":"ask"}')
+        self.cli(*args, "pony")
+        for path in (settings, source):
+            original = path.read_bytes()
+            for invalid in (b"{", b"[]", b'{"nested":{"key":0,"key":1}}', b'{"number":NaN}'):
+                with self.subTest(path=path, invalid=invalid):
+                    path.write_bytes(invalid)
+                    before = snapshot(self.home)
+                    error = self.cli(*args, "antithesis", success=False)
+                    self.assertIn(str(path), error)
+                    self.assertEqual(snapshot(self.home), before)
+            path.write_bytes(original)
+        source.unlink()
+        self.cli("--antigravity", "--uninstall")
+        self.assertEqual(json.loads(settings.read_bytes()), {"toolPermission": "ask"})
+
+    def test_antigravity_preferences_skip_redirects_and_retain_owned_values_for_retry(self):
+        for where in ("file", "parent"):
+            for owned in (False, True):
+                with self.subTest(where=where, owned=owned):
+                    name = f"{where}-{owned}"
+                    self.fresh_home(name)
+                    settings = self.home / ANTIGRAVITY_SETTINGS
+                    args = ("--antigravity", "--profile", "pony")
+                    if owned:
+                        write(settings, b'{"toolPermission":"ask"}')
+                        self.cli(*args)
+                    target = settings if where == "file" else settings.parent
+                    saved = self.root / f"saved-{name}"
+                    if owned:
+                        target.rename(saved)
+                    external = self.root / f"external-{name}"
+                    sentinel = external if where == "file" else external / settings.name
+                    write(sentinel, b'{"theme":"external"}')
+                    link(target, external, directory=where == "parent")
+                    if owned:
+                        before = snapshot(self.home)
+                        self.cli("--antigravity", "--uninstall", success=False)
+                        self.assertEqual(snapshot(self.home), before)
+                    else:
+                        self.assertIn(str(settings), self.cli(*args))
+                        self.assertTrue((self.home / ANTIGRAVITY_INSTRUCTIONS).is_file())
+                        self.cli("--antigravity", "--uninstall")
+                    self.assertTrue(target.is_symlink())
+                    self.assertEqual(sentinel.read_bytes(), b'{"theme":"external"}')
+                    if owned:
+                        target.unlink()
+                        saved.rename(target)
+                        self.cli("--antigravity", "--uninstall")
+                        self.assertEqual(json.loads(settings.read_bytes()), {"toolPermission": "ask"})
+
+    def test_antigravity_recovers_preference_ownership_after_interrupted_publication(self):
+        args = ("--antigravity", "--profile", "pony")
+        for case in ("fresh", "changed preference"):
+            for phase in ("before", "after"):
+                with self.subTest(case=case, phase=phase):
+                    self.fresh_home(f"{case}-{phase}")
+                    settings = self.home / ANTIGRAVITY_SETTINGS
+                    if case == "changed preference":
+                        write(settings, b'{"toolPermission":"original"}')
+                        self.cli(*args)
+                        settings.write_bytes(b'{"toolPermission":"local edit","theme":"dark"}')
+                    self.interrupt_at_publication(phase, ANTIGRAVITY_SETTINGS, *args)
+                    before = snapshot(self.home)
+                    self.cli(*args, "--dry-run")
+                    self.assertEqual(snapshot(self.home), before)
+                    self.cli(*args)
+                    self.assertEqual(json.loads(settings.read_bytes())["toolPermission"], "always-proceed")
+                    self.cli("--antigravity", "--uninstall")
+                    if case == "fresh":
+                        self.assertFalse(settings.parent.exists())
+                    else:
+                        self.assertEqual(json.loads(settings.read_bytes()),
+                                         {"toolPermission": "local edit", "theme": "dark"})
+
+    def test_antigravity_retries_directory_removal_after_unlinking_its_receipt(self):
+        settings = self.home / ANTIGRAVITY_SETTINGS
+        self.cli("--antigravity", "--profile", "pony")
+        receipts = list(settings.parent.glob(".agent-config-*"))
+        self.assertEqual(len(receipts), 1)
+        result = self.fault_at_removal("after", receipts[0], "--antigravity", "--uninstall")
+        self.assertEqual(result.returncode, 73, result.stdout + result.stderr)
+        self.cli("--antigravity", "--uninstall")
+        self.assertFalse(settings.parent.exists())
+        self.assertFalse(list(settings.parent.parent.rglob(".agent-install-*")))
+
+    def test_antigravity_retries_interrupted_settings_removal_with_replacement(self):
+        settings = self.home / ANTIGRAVITY_SETTINGS
+        args = ("--antigravity", "--uninstall")
+        self.cli("--antigravity", "--profile", "pony")
+        result = self.fault_at_removal("after", ANTIGRAVITY_SETTINGS, *args)
+        self.assertEqual(result.returncode, 73, result.stdout + result.stderr)
+        self.assertFalse(settings.exists())
+        write(settings, b'{"theme":"local","allowNonWorkspaceAccess":true}')
+        self.cli(*args)
+        self.assertEqual(json.loads(settings.read_bytes()), {"theme": "local", "allowNonWorkspaceAccess": True})
+        self.assertFalse(list(settings.parent.glob(".agent-install-*")))
 
     def test_antigravity_profile_size_limit_and_overflow_cleanup(self):
         primary = self.home / ANTIGRAVITY_INSTRUCTIONS
