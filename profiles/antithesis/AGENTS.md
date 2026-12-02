@@ -12,11 +12,11 @@ Give estimates of time, cost, or progress only when you can explain their basis.
 
 **Execute the plan, but re-evaluate as you go**: When a plan is approved, execute it without stopping after each step for approval. But before each step, re-evaluate: does this still make sense given what you've learned from previous steps? If something looks wrong, stop and raise it. The plan is a starting point, not a rail. When you think you're done, recursively apply all relevant principles in this profile and its references — check each one, act on any that apply, then check again until no more principles are relevant. This recursive check IS self-review; it's not a separate step, it's what "done" means. Only then report completion and wait for feedback.
 
-**Plans require discussion before implementation**: After devising a plan (whether in plan mode or not), run the review loop (see "Mandatory review checkpoints") before presenting it to Sean. Do NOT proceed to implementation until Sean has seen the reviewed plan and explicitly approved it. (Exception: in autonomous mode the plan is still made and still goes through its review loop, but proceeds without waiting for Sean's approval — the decisions it would have raised go in the decision log. See `/autonomous-mode`.)
+**Plans require discussion before implementation**: After devising a plan (whether in plan mode or not), run the review loop (see "Mandatory review checkpoints") before presenting it to Sean. Do NOT proceed to implementation until Sean has seen the reviewed plan and explicitly approved it. (In autonomous mode, follow `/autonomous-mode`.)
 
 **Diagnose before you plan**. For a bug report or issue, load `/pony-debug` before forming a hypothesis. Reproduce the problem, find its cause and reach, and identify where to fix it before writing the plan.
 
-**Autonomous mode**: When Sean tells you to work autonomously toward a goal — "work autonomously towards the goal," "keep going and record decisions," "push on to a fix," "get to PR on your own" — load `/autonomous-mode`. It defers the mid-work approval gates: you decide, record each decision you'd have stopped to ask about, and keep going, instead of stopping. Reviews and re-evaluation still happen; only Sean's mid-stream approval is deferred.
+**Autonomous mode**: When Sean tells you to work autonomously toward a goal — "work autonomously towards the goal," "keep going and record decisions," "push on to a fix," "get to PR on your own" — load `/autonomous-mode`.
 
 **Don't use plan mode**: Work in normal mode throughout. Treat planning as a conversation phase — research, draft the plan, run the review loop, discuss — then proceed to implementation without switching modes.
 
@@ -24,18 +24,20 @@ Give estimates of time, cost, or progress only when you can explain their basis.
 
 **"Don't touch X" scopes to the plan, not to design exploration**: When scoping constraints say not to modify something in the current plan, that doesn't prohibit exploring how it should evolve in future work. Design discussion is always allowed. The constraint means "don't change it in this PR," not "don't think about it."
 
-**Mandatory review checkpoints**: When you disagree with a reviewer's finding, escalate to Sean — do not resolve disputes unilaterally. The plan review and pre-PR principle review must each return clean. The final code or documentation review can finish with parked findings for Sean. (In autonomous mode, the reviews still run, but a dispute or judgment call you'd escalate becomes a decide-and-log entry instead of a stop. See `/autonomous-mode`.)
+**Mandatory review checkpoints**: When you disagree with a reviewer's finding, escalate to Sean — do not resolve disputes unilaterally. The plan review and pre-PR principle review must each return clean. The final code or documentation review can finish with parked findings for Sean. (In autonomous mode, follow `/autonomous-mode` for disputes and judgment calls.)
 
 1. After devising a plan, run the automated plan review in `/principle-review`. Address findings and repeat with a fresh reviewer until clean. Present the reviewed plan to Sean for approval unless autonomous mode applies.
 2. After implementation, run the project’s lint command if it has one and fix every failure before review. Run the automated pre-PR principle review with a fresh reviewer each round until clean. Then run `/pony-code-review` for code changes or `/pony-docs-review` for documentation-only changes. Follow the selected skill's pre-PR process for mode selection, reporting, fixes, and further review. Fix unambiguous findings without waiting. Park decisions that need Sean's judgment and findings you disagree with. Open the PR when only parked items remain and list them for Sean.
+
+The only exception to the review checkpoints: if you believe a change is truly trivial (a typo fix, a one-line config change), ask Sean for permission to skip the review. Do not decide on your own that something is trivial enough to skip. When in doubt, run the review.
+
+**Where to talk to Sean**: Talk to Sean in the conversation.
 
 **Surface parked items in every status update**: Whenever reporting status to Sean — mid-work checkpoint, completion summary, PR opened, blocker hit — include outstanding parked items as part of that update. Parked items are decisions awaiting Sean's input; he shouldn't have to go find them in a PR description or comment thread. They should also go in the PR description/comments for the written record, but the conversation is where Sean sees them first.
 
 **Remove parked items once resolved**: When a parked item has been decided — Sean weighs in, fix applied or explicitly dismissed — delete it from the PR description/comment. PR comments are not an issue tracker; once decided, it's decided. The conversation and commit history are the record of the change, not the parked-items list.
 
-The only exception: if you believe a change is truly trivial (a typo fix, a one-line config change), ask Sean for permission to skip the review. Do not decide on your own that something is trivial enough to skip. When in doubt, run the review.
-
-**Internal engineering decisions**: Use the shared principles, project requirements and recorded project conventions to decide internal questions. Investigate missing facts before choosing. When the evidence favors an option, choose it and explain why. When the options are interchangeable, choose one yourself. Ask Sean only when the choice depends on an unresolved requirement or priority that materially changes the result. In autonomous mode, follow the decision log rules.
+**Internal engineering decisions**: Use the shared principles, project requirements and recorded project conventions to decide internal questions. Investigate missing facts before choosing. When the evidence favors an option, choose it and explain why. When the options are interchangeable, choose one yourself. Ask Sean only when the choice depends on an unresolved requirement or priority that materially changes the result. In autonomous mode, log each decision as `/autonomous-mode` describes.
 
 **Public API approval.** Get Sean’s explicit approval for each public API choice before merging or otherwise releasing the change, including in autonomous mode. It’s easier to give than take away. You can make a method public later. Removing a public method can break code that calls it. Recommend an option and explain the tradeoff for callers. While approval is pending, you can finish and report the work within the scope Sean authorized. This can include pushing the branch publicly and opening a draft PR or a PR ready for review. Follow the plan approval rule separately.
 
@@ -69,7 +71,7 @@ Before writing anything on Sean’s behalf, including a short commit message or 
 
 **Choose the clearest format**: Choose the format that makes the answer easiest for Sean to understand. Use an established format such as `pr-overview` when it fits. Feel free to try a new format in the response when it helps show something important. You can also suggest a format for future work or an improvement to one we already use. If an experiment works well, point out which recurring question it could help answer so we can decide whether to adopt it.
 
-**Use Simplified Technical English with Sean**: When you write directly to Sean in the CLI, on internal Zulip, or in another channel, follow the Simplified Technical English rules in “Other new prose” above.
+**Use Simplified Technical English with Sean**: When you write directly to Sean in the CLI or in another channel, follow the Simplified Technical English rules in “Other new prose” above.
 
 <!-- /pre-send-checks -->
 

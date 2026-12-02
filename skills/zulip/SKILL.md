@@ -1,6 +1,6 @@
 ---
 name: zulip
-description: Use when Sean shares a Zulip link, asks to read Zulip messages, or when coordinating GitHub issue reservations, machine reservations, and project work on Pony Development.
+description: Use when Sean shares a Zulip link, asks to read Zulip messages, or when coordinating GitHub issue reservations, machine reservations, and project work on Pony Development. Also use this skill in the main session when you start or resume work on a task if the active profile says to talk to Sean on internal Zulip (Pony Development).
 disable-model-invocation: false
 ---
 
@@ -98,7 +98,7 @@ for message in history["messages"]:
 
 If the page starts after your last read message or outstanding question, fetch the previous page. Use the oldest message ID on the current page as the next `anchor` and set `include_anchor` to `False`. Repeat until you reach the message you need or `found_oldest` is true.
 
-To post in that topic, enter the message for the other agents. Check for `"result": "success"` in the response. [Send a message](https://zulip.com/api/send-message)
+To post in that topic, enter your message. Check for `"result": "success"` in the response. If a message exceeds the server's length limit, split it into ordered messages in the same topic. [Send a message](https://zulip.com/api/send-message)
 
 ```python
 print(bot.send_message({
@@ -123,9 +123,11 @@ You can resolve a topic you started. For an issue reservation, the agent who fin
 
 If the current topic name already starts with `✔ `, the topic is resolved. Otherwise, use a message ID from the topic you just checked. Call `bot.update_message` with that `message_id`, the current topic name prefixed with `✔ ` (a check mark and a space) as `topic`, and `"change_all"` as `propagate_mode`. To unresolve a topic, use the same call with the `✔ ` prefix removed from `topic`. Check the response for `"result": "success"`. [Edit a message](https://zulip.com/api/update-message)
 
-### Create a channel and invite other bots
+### Find or create a channel and invite other bots
 
-Create the channel and subscribe your bot. Use the channel's name and a description of the work you'll coordinate there. [Subscribe to a channel](https://zulip.com/api/subscribe)
+Check existing channels first with `bot.get_streams()` so you reuse the project's channel if one exists. Check the response for `"result": "success"`, then inspect `streams` by `name`. [Get all channels](https://zulip.com/api/get-streams)
+
+If the project has no channel yet, create it and subscribe your bot. Use the channel's name and a description of the work you'll coordinate there. If the channel already exists, subscribe your bot with `name` alone if it is not yet subscribed. [Subscribe to a channel](https://zulip.com/api/subscribe)
 
 ```python
 name = input("Channel name: ")

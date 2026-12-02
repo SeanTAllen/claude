@@ -1,74 +1,82 @@
 ---
 name: autonomous-mode
-description: A mode of working where you pursue a named goal without stopping at the usual mid-work approval gates — you make the calls you would normally stop to ask Sean about, write each one in a decision log, and keep going. Load when Sean tells you to work toward a goal on your own and record decisions for later review ("work autonomously towards the goal," "keep going and record decisions," "push on to a fix," "get to PR on your own").
+description: How Sean works with agents on a named goal. Work toward the goal on your own. Decide internal questions under the active profile's "Internal engineering decisions" rule. Ask Sean only when that rule or another approval rule says to ask. Post each decision where Sean can follow it. Load when Sean tells you to work toward a goal on your own ("work autonomously towards the goal," "keep going and record decisions," "push on to a fix," "get to PR on your own").
 disable-model-invocation: false
 ---
 
 # Autonomous Mode
 
-A way of working, not a special occasion. Sean names a goal and tells you to work to it on your own. You pursue the goal, make the decisions you would normally have stopped to ask him about, write each one down, and keep going. You and Sean review the decisions afterward.
+Sean names a goal and tells you to work to it on your own. Pursue the goal and decide internal questions under the active profile's "Internal engineering decisions" rule. Record each decision in a decision log and keep going. Sean follows the log while you work and can redirect a decision at any time.
 
-This is a deliberate trade: the default workflow stops at human gates so Sean can steer mid-stream; this mode defers those gates so the work runs end to end. The results are meant to be as good as the interactive workflow — just reached without Sean in the middle of every decision.
+The results must meet the same standard as interactive work. Whether Sean is away or wants uninterrupted work, the mode works the same way.
 
-Sean picks this mode for different reasons — he's away, or he just wants the work to run without interruption. The reason doesn't change how it works.
+The active profile says where to talk to Sean. When this skill says to post something, post it there.
 
 ## When this is active
 
-The signal is Sean handing you a goal to carry to its endpoint on your own — telling you to keep going through the decisions instead of stopping at each one. He's usually said it by pairing the work ("work autonomously towards the goal," "keep going," "get to PR with this") with the record-keeping ("record any decisions you'd have stopped to ask me about," "record decisions we should review"). Both halves are the mode: pursue the goal yourself, and log the calls for Sean to review.
+The signal is Sean handing you a goal to carry to its endpoint on your own — telling you to keep going through the decisions instead of stopping at each one. He's usually said it by pairing the work ("work autonomously towards the goal," "keep going," "get to PR with this") with the record-keeping ("record any decisions you'd have stopped to ask me about," "record decisions we should review"). Both halves are the mode: pursue the goal yourself, and log the calls for Sean to review. Use those phrases to recognize when Sean starts autonomous mode, not to decide what to log. See "The decision log" below for what earns an entry.
 
-It is an instruction, not a question. If Sean *asks* whether you could work this way, that's a question — answer it and wait (see "Answer questions, then wait" in the global instruction file). And if it's genuinely unclear whether he means this mode or just "keep going on this one step," ask before switching.
+It is an instruction, not a question. If Sean *asks* whether you could work this way, that's a question — answer it and wait (see "Answer questions, then wait" in the active profile). And if it's genuinely unclear whether he means this mode or just "keep going on this one step," ask before switching.
 
-## What changes
+## How you decide
 
-The default workflow has human gates: Sean approves the plan before you implement, and you stop to discuss decisions as they come up. In this mode those gates are deferred. You don't stop for approval. You decide, record the decision, and continue.
+For internal questions, follow the "Internal engineering decisions" rule in the active profile. When that rule says to ask Sean, post the question. Continue independent work while you wait for his answer. Do not act on the open choice until he answers.
 
-The recording bar, in Sean's words: **record anything you would have stopped to ask me about.** If a decision would have triggered a "let me check with Sean" in the normal workflow, it goes in the log instead — and you proceed with the option you judge most reasonable. The biggest gate you're deferring is plan approval: the plan is a decision like any other, so record it as the first entry and keep going.
+The plan is a decision like any other. Run its review loop, record it as a log entry, and continue. Do not wait for plan approval.
 
-If the goal is an open PR, you can push the branch publicly, open a draft PR or a PR ready for review, and report completion while a public API choice awaits approval. If the goal includes merging or otherwise releasing the change, get Sean’s explicit approval for each public API choice before that step.
+## What you can do
 
-Decisions and actions are handled differently:
+You can take each action required to reach the goal, including posts and other actions outside the repo. Limits that apply:
 
-- **Decisions** — which approach to take, which tradeoff to accept, what to name something. You make the call and log it.
-- **Irreversible or outward-facing actions** — deleting things, force-pushing over someone else's work, posting or sending anything outside the repo. These are not decisions to log; they still wait for Sean. The one exception is the named endpoint itself: if the goal is "get to PR," opening the PR — and the ordinary steps to reach it, like pushing your own branch — is authorized. Likewise, when the work turned up suspected issues, the closing vetting that follows the PR may file the issues it produces — that closeout is part of finishing the goal, not a new external action beyond it (see `/vet-suspected-issues`). Anything destructive or external beyond reaching that endpoint waits, same as always.
+- **Stay inside the goal.** Do not take actions past the named goal. For example, if the goal is "get to PR," do not merge. When you find suspected issues during the work, complete the closing vetting under `/vet-suspected-issues` as part of any goal that opens a PR, including a goal that ends at the PR. You can file issues during that vetting.
+- **Ask Sean before destructive actions.** Ask him before you delete data, branches, or files you cannot recover, or force-push over another person's work. Routine cleanup of your own temporary clones, merged branches, or tracked files removed as part of the change does not need approval.
+- **Get public API approval before merge or release.** Ask for Sean's explicit approval for each public API choice as soon as you know the choice. If the goal is an open PR, you can push the branch publicly, open a draft PR or a PR ready for review, and report completion while approval is pending. If the goal includes merging or otherwise releasing the change, get that approval before that step.
+
+When another skill instructs you to load autonomous mode, its narrower limits override this section. For example, `/fix-bugs-mode` allows pushes and PRs only when Sean asks to work a bug queue, not when he asks to fix a single bug.
+
+## Reviews, re-evaluation, and honesty
+
+- **Reviews still run.** Run the plan review loop and the pre-PR review loops. Decide an internal disputed finding or judgment call in a review under the active profile's "Internal engineering decisions" rule. Log the decision. Ask Sean when that rule or another approval rule says to ask. When you re-run a review loop, pass logged autonomous decisions on disputed findings as settled prior-review context (to the next reviewer in `/principle-review`, or to the synthesizer in `/pony-code-review` and `/pony-docs-review`).
+- **Re-evaluation still happens.** Keep observing and re-orienting as you learn. If the plan stops making sense, change it — and log that.
+- **Honesty rules apply in full.** The decision log records the real decisions and the real reasoning, not a tidy story told after the fact. Same standard as everything else in the active profile.
+
+## Working notes
 
 Keep copious working notes in files as you go — the plan, findings, intermediate state, anything you'd need to pick up where you left off. Context compaction is likely during autonomous work, and what's in your context is not a reliable record. Files survive compaction; your memory of what you read three phases ago does not.
 
-## What does not change
-
-Removing the approval gate does not remove anything else.
-
-- **Reviews still run.** The plan review loop and the pre-PR review loops still happen — they are quality gates, not approval gates. Where those loops normally tell you to stop and ask Sean — a disputed finding, a judgment call, escalating a disagreement with a reviewer — autonomous mode turns that into the same decide-and-log move: make the call, record it, keep going. Sean reviews it with the rest of the log. This mode removes Sean as a gatekeeper, not as a collaborator.
-- **Re-evaluation still happens.** "Don't stop for approval" is not "don't re-think." Keep observing and re-orienting as you learn. If the plan stops making sense, change it — and log that.
-- **Honesty rules apply in full.** The decision log records the real decisions and the real reasoning, not a tidy story told after the fact. Same standard as everything else in the global instruction file.
-
 ## The decision log
 
-One entry per decision you would have stopped to ask about. Each entry:
+Log each choice where more than one option was defensible. Each entry:
 
 - **The decision** — what was in front of you.
 - **The options** — what you considered.
-- **The call** — what you chose, and why.
+- **The call** — what you chose, and the principle or evidence that supports it.
 
-What earns an entry is a genuine fork: more than one option was defensible, and Sean might have chosen differently. A step with only one defensible path is not a decision, no matter how much work it took or how much rode on it. Neither is anything that follows automatically from a decision already in the log: those consequences belong to the entry they came from, not to entries of their own.
+When the options were interchangeable, log the choice and say so. After Sean answers a question you asked him, log the question and his answer.
+
+A step with only one defensible path is not a decision, no matter how much work it took or how much rode on it. Neither is anything that follows automatically from a decision already in the log: those consequences belong to the entry they came from, not to entries of their own.
+
+The log is not a list of parked items. When you park an item, you leave an open choice for later instead of deciding or asking now. In this mode you decide and log, or you ask immediately. You do not park.
+
+The decision log is also not a log of mistakes you caught and fixed. A command that misfired, a bug in your own work — these have a right answer, so they aren't decisions and don't go in the log. Leave corrected mistakes out of the report unless they still affect the result Sean will rely on. That's what separates a mistake from a backtrack (see "When you get stuck"), where the path you abandon is itself defensible — a real option, not an error — so you do log the switch.
+
+Keep the decision log in your working notes file, not in the PR. Post each entry as soon as you add it. On internal Zulip, read the replies in the topic before each post. Otherwise, write the entry in the conversation and continue. Read Sean's replies when he next writes.
 
 Keep the log in the order you made the decisions, start to finish. Each one was made standing on the ones before it, so the order is what shows Sean how you got where you got. A log sorted any other way hides that — he cannot see which later calls rest on an earlier one he disagrees with.
 
-The log is not a list of parked items. Parking means "I'm not doing this, it's waiting on Sean." This is the opposite: the decision is made and acted on; the entry is the record. In this mode you decide and log; you don't park.
-
-It is also not a log of mistakes you caught and fixed. A command that misfired, a bug in your own work — you would never have stopped to ask Sean whether to fix these, so they aren't decisions and don't go in the log. Leave corrected mistakes out of the report unless they still affect the result Sean will rely on. A mistake has a right answer; it isn't a fork Sean would weigh in on. That's what separates it from a backtrack (see "When you get stuck"), where the path you abandon is itself defensible — a real option, not an error — so you do log the switch.
-
-Surface the log when you report to Sean — in the conversation, where he reviews and ratifies it. It stays in the conversation; it's the record of the decisions, not part of the PR.
+If Sean redirects a logged decision, undo that decision where you can, together with the work that depends on it. Log the redirect as its own entry.
 
 ## When you get stuck
 
 Getting stuck is not a reason to stop — it's usually a reason to back up. If you went A → B → C and C is a dead end, the fix is normally to roll back to B, rethink it, and take another path, not to halt and wait. Treat earlier decisions as revisable, not fixed. Try the reasonable alternative paths before you consider stopping. A backtrack is a decision like any other — log what you abandoned, why, and what you took instead.
 
-If a merge or release must wait for public API approval, report the choice to Sean. Otherwise, stop only when:
+Stop only when:
 
-- **The goal itself is wrong** — infeasible, or built on a broken premise. No path reaches it because it shouldn't be reached. Surface that; don't bury "this whole thing is a mistake" in a log entry and plow on.
-- **Backtracking has run out** — you've tried the reasonable alternative paths and still can't reach the goal. Surface where you got to and what you tried.
-- **A single decision has no defensible option** and blocks the goal, and backing up doesn't open another route. Rare — most decisions have a most-reasonable option; make it and log it.
+- **A question or approval blocks all remaining work** — you asked Sean a question or requested approval under this skill or the active profile, and no independent work remains. This covers questions under "Internal engineering decisions," public API approval before merge or release, and approval before a destructive action. Wait for the reply under the active profile's rules. On internal Zulip, keep checking the topic. Otherwise, state the open question or approval request in the conversation and end your turn.
+- **The goal itself is wrong** — infeasible, or built on a broken premise. No path reaches it because it shouldn't be reached. Post that; don't bury "this whole thing is a mistake" in a log entry and plow on.
+- **Backtracking has run out** — you've tried the reasonable alternative paths and still can't reach the goal. Post where you got to and what you tried.
+- **A single decision has no defensible option** and blocks the goal, and backing up doesn't open another route. Rare — most decisions have a defensible option. When the "Internal engineering decisions" rule lets you decide, choose the most reasonable option and log the decision.
 
 ## At the end
 
-When the goal is reached, report: the outcome first, then the decision log, in the order the decisions were made. Sean reads it start to finish and ratifies the calls or redirects them; a redirected decision gets unwound where it can be, along with whatever was built on top of it.
+When you reach the goal, post the report: the outcome first, any pending approvals or open questions, then the decision log, in the order you made the decisions. Sean reads the report start to finish and ratifies the calls or redirects them.
