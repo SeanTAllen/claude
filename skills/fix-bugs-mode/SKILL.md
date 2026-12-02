@@ -5,11 +5,13 @@ description: Use when Sean asks to work through a repository's bug queue in fix-
 
 # Fix bugs in a repository
 
-Sean can invoke this mode with `/fix-bugs-mode <owner/repo>` or explicitly ask you to fix bugs from a named repository's queue and merge their PRs. If he requests the mode without naming the repository, ask which repository to use. A request to fix one bug covers only that bug. Both individual and queue requests authorize assigning the claimed issue to Sean and removing him if you release it without a fix. Only an explicit queue request authorizes Zulip coordination, pushes, PRs, merges and issue closeout within his filters and limits.
+Sean can invoke this mode with `/fix-bugs-mode <owner/repo>` or explicitly ask you to fix bugs from a named repository's queue and merge their PRs. If he requests the mode without naming the repository, ask which repository to use. A request to fix one bug covers only that bug. Both individual and queue requests authorize assigning the claimed issue to Sean and removing him if you release it without a fix. Both also authorize Zulip coordination for the claimed issue. Only an explicit queue request authorizes pushes, PRs, merges and issue closeout within his filters and limits. These authorization limits override the broader permissions in autonomous mode.
 
 Load [autonomous mode](../autonomous-mode/SKILL.md), [Zulip](../zulip/SKILL.md) and the [Git workflow](../git-workflow/SKILL.md). Follow the active profile and the repository instructions, including any checkout restrictions.
 
 Reserve one issue at a time. On resumption, compare your autonomous-mode notes with the live issue, PR and Zulip topics. Resume the active issue first. Keep the reservation while you wait for CI or for Sean's answer on a viable fix.
+
+For a queue request, start a topic for the run in the project's channel. Post decisions you make outside an issue reservation, such as which issue to take next, in that topic. Post each issue's decision-log entries and questions in its issue topic.
 
 ## Choose and reserve one issue
 
@@ -27,7 +29,7 @@ If diagnosis uncovers an open public API choice, record which decision is missin
 
 Follow the profile's debugging procedure before forming a hypothesis. Reproduce the failure, establish its cause and reach, and run the plan review. Use autonomous mode to record the reviewed plan and proceed. Follow the project's test, lint, release note and pre-PR review procedures. Vet suspected issues under the active profile.
 
-Decide routine tradeoffs and record them in the autonomous-mode decision log. Ask Sean early if an unresolved requirement or priority would materially change the result. Get his approval wherever the active profile or repository requires it. Group the independent questions you already know. Give a small example, your recommendation and the consequences for each choice. Follow the Zulip reply procedure and continue independent work on this issue. Before merge, confirm that Sean explicitly approved each public API choice. Use his recorded approval if it covers that choice. Otherwise, ask him to approve the choice specified in the issue.
+Decide each internal question under the active profile's "Internal engineering decisions" rule. Log the decision in the issue topic as autonomous mode describes. When that rule says to ask Sean, ask early. Get his approval wherever the active profile or repository requires it. Group the independent questions you already know. Give a small example, your recommendation and the consequences for each choice. Follow the Zulip reply procedure and continue independent work on this issue. Before merge, confirm that Sean explicitly approved each public API choice. Use his recorded approval if it covers that choice. Otherwise, ask him to approve the choice specified in the issue.
 
 Develop and validate locally. Use a VM or another available machine when needed. Follow the [local development environment](../local-development-environments/SKILL.md) and Zulip reservation procedures. Before pushing, inspect the repository's CI triggers. Use a route that runs only PR CI for the proposed change. If a branch push would also start separate CI and you cannot find a PR-only route, raise this with Sean before pushing. Do not dispatch standalone validation, rerun non-PR jobs or change workflow triggers to bypass them. Normal automatic workflows after merge can run.
 
@@ -37,4 +39,4 @@ Link the PR to the issue so GitHub closes the issue on merge. Monitor the PR thr
 
 Once the checks pass or Sean approves the applicable exception, confirm all separate API and repository approvals. Use the repository's merge method with `gh pr merge --match-head-commit <reviewed-sha>`. If the head changed, check the results and approvals for the new head before retrying. Verify the merged PR and the closed issue on GitHub. If the issue remains open, check why and close it once you verify the merge resolves it.
 
-Post the result in the issue topic and finish the Zulip and Git cleanup. Refresh the queue and repeat until you reach Sean's limit or no eligible bugs remain. Report merged PRs and issues, bugs you verified were already fixed, outstanding blockers and decisions that still need Sean. For each issue left for API triage, report the issue and the decision it still needs. Include the autonomous-mode decision log in chronological order.
+Post the result in the issue topic and finish the Zulip and Git cleanup. Refresh the queue and repeat until you reach Sean's limit or no eligible bugs remain. Report merged PRs and issues, bugs you verified were already fixed, outstanding blockers and decisions that still need Sean. For each issue left for API triage, report the issue and the decision it still needs. Post this report in the topic for the run. Include the full decision log in that report, in the order you made the decisions.

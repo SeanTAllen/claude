@@ -12,7 +12,7 @@ Decide which findings to address in the current PR. If you leave a concrete prob
 
 - **Suspected issues** — this skill. Findings you set aside to investigate for a possible follow-up issue.
 - **Parked items** — decisions awaiting Sean's input on the current change.
-- **Decision log** — autonomous mode only; decisions you made and acted on, recorded for later review (see `/autonomous-mode`).
+- **Decision log** — autonomous mode only; decisions you made and Sean's answers to questions you asked, posted as you go (see `/autonomous-mode`).
 
 A suspected issue is none of the other two. It is not a parked decision and it is not a logged one — it is a problem to look into later.
 
@@ -33,7 +33,7 @@ Each entry on the list records enough to vet it later without rediscovering it:
 - Your initial hypothesis — **marked as a hypothesis, not a conclusion.**
 - Why you left it out of this PR and what work might be worth tracking.
 
-Keep the list in the conversation so you can return to it during vetting.
+Keep the list in your working notes file, or in your session context if you are not keeping notes, so you can return to it during vetting.
 
 ## Revisit scope and PRs as you learn
 
@@ -41,7 +41,7 @@ Before you write code and when you get new evidence, check what each PR improves
 
 ## Vet suspected issues
 
-When the PR that completes the work opens, bring the list back into the conversation and vet each remaining suspected issue. Use what you learn to reconsider whether the fix belongs in this PR. Address any regression the PR caused and any agreed deliverable it missed.
+When the PR that completes the work opens, return to the list and vet each remaining suspected issue. Use what you learn to reconsider whether the fix belongs in this PR. Address any regression the PR caused and any agreed deliverable it missed.
 
 Lock down each suspected issue. Default to the lightweight path; escalate when one is bigger than it looked.
 
@@ -51,7 +51,7 @@ Lock down each suspected issue. Default to the lightweight path; escalate when o
    - **Needs more information** — dig until you can confirm or discard.
 2. **Debug it.** Carry on through `/pony-debug`, as far as the fix, without writing one. That gives you the cause and every place it reaches. A premature issue describes one symptom; this is what finds the whole shape, and it is what stops issues from missing points.
 3. **Decide whether to file.** If the remaining work is worth tracking, search the existing issues. If an issue covers it, record its number and stop here. Draft a new issue only for work that still needs one. Record why if you decide to leave a finding unfiled.
-4. **Draft the issue** under the existing conventions in the active profile and the project. Follow "An issue body is the issue, nothing else" in the global instruction file. Use `/writing-handoff` to select the style and `/how-to-write` to draft the issue.
+4. **Draft the issue** under the existing conventions in the active profile and the project. Follow [Commits, issues and pull requests](../writing-handoff/references/github.md) for the issue body. Use `/writing-handoff` to select the style and `/how-to-write` to draft the issue.
 5. **Review the draft on two axes.**
    - **Correctness and completeness** — a fresh-context reviewer checks that the claim holds, the scope is right, and nothing is missing. This is the direct fix for issues that miss points.
    - **Voice and craft** — follow the handoff’s review instructions for the selected style. Check the issue’s structure and any project issue conventions. Run the applicable checks in [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent).
@@ -59,10 +59,10 @@ Lock down each suspected issue. Default to the lightweight path; escalate when o
 
 **Escalate** from the lightweight path to a heavier ensemble review when a suspected issue turns out to be a pattern across the codebase or a design problem rather than a single bug — `/pony-code-review` for code, `/pony-software-design` for a design problem.
 
-If vetting a suspected issue surfaces a question that is Sean's to decide — a design call, an ambiguous tradeoff — it stops being a suspected issue and becomes a parked item (a decision-log entry in autonomous mode), rather than being forced into an issue.
+If vetting a suspected issue surfaces a question that needs a decision — a design call, an ambiguous tradeoff — the finding stops being a suspected issue. Outside autonomous mode, park the question instead of forcing it into an issue. In autonomous mode, decide an internal question under the active profile's "Internal engineering decisions" rule and log the decision. Ask Sean when that rule or another approval rule says to ask.
 
 **Fast path.** For a typo or stale comment, check the text and decide whether a follow-up is worth tracking. If it is, continue at step 3. If the comment describes a gap in behavior, use the full vetting process.
 
 ## In autonomous mode
 
-Complete the vetting as part of the goal. Autonomous mode authorizes you to file issues for work you decide is worth tracking (see `/autonomous-mode`). Report the outcome for each suspected issue alongside the decision log. Include issue numbers for new or existing issues and the reason for leaving a finding unfiled.
+Complete the vetting as part of the goal. Autonomous mode authorizes you to file issues for work you decide is worth tracking (see `/autonomous-mode`). Include the outcome for each suspected issue in the final report (see [At the end](../autonomous-mode/SKILL.md#at-the-end)). Include issue numbers for new or existing issues and the reason for leaving a finding unfiled.

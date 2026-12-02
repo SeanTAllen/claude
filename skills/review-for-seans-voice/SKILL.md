@@ -177,9 +177,7 @@ Categorize every finding. Nothing is silently dropped.
   exact failure this skill exists to prevent (an invented POV shipped as Sean's). Batch
   parked items and present them as questions.
 
-When run inside a drafting skill's pipeline: apply the Fix items, list the Park items for
-Sean (in the PR description / the conversation), and proceed. When run standalone: return
-both lists.
+When run inside a drafting skill's pipeline: apply the Fix items, list the Park items where the active profile says to talk to Sean, and proceed. When run standalone: return both lists.
 
 ## Output format
 
