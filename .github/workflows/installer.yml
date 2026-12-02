@@ -8,6 +8,7 @@ on:
       - 'profiles/**'
       - 'claude/**'
       - 'codex/**'
+      - 'antigravity/**'
       - 'environments/**'
       - 'tests/test_install*.py'
 permissions:

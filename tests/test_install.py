@@ -13,6 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SHARED = ".agents/AGENTS.md"
+ANTIGRAVITY_INSTRUCTIONS = ".gemini/AGENTS.md"
+ANTIGRAVITY_MANIFEST = ".gemini/config/skills.json"
+ANTIGRAVITY_RULES = ".gemini/config/rules"
 INSTRUCTIONS = {"claude": ".claude/CLAUDE.md", "codex": ".codex/AGENTS.md"}
 SKILLS = {"claude": ".claude/skills", "codex": ".agents/skills"}
 SETTINGS = {"claude": ".claude/settings.json", "codex": ".codex/config.toml"}
@@ -57,7 +60,7 @@ class InstallerTest(unittest.TestCase):
         self.repo = self.root / "repo"
         self.repo.mkdir()
         shutil.copy2(ROOT / "install.py", self.repo / "install.py")
-        for name in ("profiles", "claude", "codex", "environments"):
+        for name in ("profiles", "claude", "codex", "antigravity", "environments"):
             shutil.copytree(ROOT / name, self.repo / name)
         write(self.repo / "skills/one/SKILL.md", b"one")
         write(self.repo / "skills/one/assets/nested.bin", bytes(range(256)))
@@ -67,7 +70,8 @@ class InstallerTest(unittest.TestCase):
         script.chmod(0o755)
         self.git("init", "--quiet")
         self.git("add", "-f", "--", "profiles", "claude/hooks/session-init.py",
-                 "claude/settings.json", "codex/config.toml", "environments", "skills")
+                 "claude/settings.json", "codex/config.toml", "antigravity/skills.json",
+                 "environments", "skills")
 
     def git(self, *args):
         subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=self.repo,
@@ -115,28 +119,246 @@ class InstallerTest(unittest.TestCase):
                     self.assertIn(args[0] if args else "--profile", output)
                     self.assertEqual(snapshot(self.home), {})
         help_text = self.cli("--help")
-        for term in ("--profile", "pony", "antithesis", "~/.claude", "~/.codex", "~/.agents"):
-            self.assertIn(term, help_text)
+        for term in ("--profile", "--antigravity", "pony", "antithesis", "~/.claude",
+                     "~/.codex", "~/.agents", "~/.gemini/antigravity-cli"):
+            self.assertIn(term, help_text.replace("-\n", "-"))
         self.cli("--uninstall")
         self.assertEqual(snapshot(self.home), {})
 
     def test_harness_detection(self):
-        for marker in (".claude", ".codex", ".agents"):
+        for marker in (".claude", ".codex", ".agents", ".gemini/antigravity-cli"):
             write(self.home / marker, b"local file")
         before = snapshot(self.home)
         self.assertIn("No supported harness", self.cli("--profile", "pony"))
         self.assertEqual(snapshot(self.home), before)
         cases = (((), ()), ((".claude",), ("claude",)), ((".codex",), ("codex",)),
-                 ((".agents",), ("codex",)), ((".agents", ".claude"), ("claude", "codex")))
+                 ((".agents",), ("codex",)), ((".agents", ".claude"), ("claude", "codex")),
+                 ((".gemini/config",), ()), ((".gemini/antigravity-cli",), ("antigravity",)),
+                 ((".codex", ".gemini/antigravity-cli"), ("codex", "antigravity")),
+                 ((".agents", ".gemini/antigravity-cli"), ("antigravity",)))
         for i, (markers, expected) in enumerate(cases):
             with self.subTest(markers=markers):
                 self.fresh_home(f"home-{i}")
                 for marker in markers:
-                    (self.home / marker).mkdir()
+                    (self.home / marker).mkdir(parents=True)
                 self.cli("--profile", "pony")
                 self.assertEqual((self.home / SHARED).is_file(), bool(expected))
-                for name, path in INSTRUCTIONS.items():
+                for name, path in {**INSTRUCTIONS, "antigravity": ANTIGRAVITY_INSTRUCTIONS}.items():
                     self.assertEqual((self.home / path).is_file(), name in expected)
+
+    def test_antigravity_manifest_and_recorded_detection(self):
+        preferences = self.home / ".gemini/antigravity-cli/settings.json"
+        write(preferences, b'{"theme":"local"}')
+        self.cli("--profile", "pony")
+        manifest = self.home / ANTIGRAVITY_MANIFEST
+        entries = json.loads(manifest.read_bytes())["entries"]
+        paths = [(manifest.parent / entry["path"]).resolve() for entry in entries]
+        self.assertEqual(paths, [self.home / SKILLS["codex"]])
+        self.assertEqual((paths[0] / "one/assets/nested.bin").read_bytes(), bytes(range(256)))
+        self.assertEqual(preferences.read_bytes(), b'{"theme":"local"}')
+        self.assertFalse((self.home / ".codex").exists())
+
+        preferences.unlink()
+        preferences.parent.rmdir()
+        self.profile("antithesis").write_bytes(b"New instructions")
+        self.cli("--profile", "antithesis")
+        self.assertEqual((self.home / ANTIGRAVITY_INSTRUCTIONS).read_bytes(), b"New instructions")
+        self.assertFalse((self.home / ".codex").exists())
+        self.cli("--uninstall")
+        for path in (manifest, self.home / SHARED, self.home / ANTIGRAVITY_INSTRUCTIONS,
+                     paths[0] / "one/SKILL.md"):
+            self.assertFalse(os.path.lexists(path), path)
+
+    def test_last_shared_skill_consumer_and_last_profile_consumer(self):
+        instructions = {**INSTRUCTIONS, "antigravity": ANTIGRAVITY_INSTRUCTIONS}
+        for first, second in (("codex", "antigravity"), ("antigravity", "codex")):
+            with self.subTest(first=first):
+                self.fresh_home(first)
+                self.cli("--profile", "pony", "--claude", f"--{first}")
+                self.cli("--profile", "pony", f"--{second}")
+                source = self.repo / "skills/one/SKILL.md"
+                skill = self.home / SKILLS["codex"] / "one/SKILL.md"
+                foreign = skill.parent / "local.md"
+                write(foreign, b"local")
+                source.write_bytes(first.encode())
+                self.cli("--profile", "pony", f"--{first}")
+                self.assertEqual(skill.read_bytes(), first.encode())
+                self.cli("--uninstall", f"--{first}")
+                self.assertFalse(os.path.lexists(self.home / instructions[first]))
+                self.assertTrue((self.home / instructions[second]).is_file())
+                self.assertEqual(skill.read_bytes(), first.encode())
+
+                source.write_bytes(second.encode())
+                self.cli("--profile", "pony", f"--{second}")
+                self.assertEqual(skill.read_bytes(), second.encode())
+                self.cli("--uninstall", f"--{second}")
+                self.assertFalse(os.path.lexists(skill))
+                self.assertFalse(os.path.lexists(self.home / instructions[second]))
+                self.assertTrue((self.home / SKILLS["claude"] / "one/SKILL.md").is_file())
+                self.assertEqual((self.home / SHARED).read_bytes(), self.profile("pony").read_bytes())
+                self.cli("--uninstall", "--claude")
+                self.assertFalse(os.path.lexists(self.home / SHARED))
+                self.assertEqual(foreign.read_bytes(), b"local")
+
+    def test_switch_requires_every_conflicting_peer(self):
+        self.cli("--profile", "pony", "--claude", "--codex", "--antigravity")
+        for flags in (("--claude", "--codex"), ("--codex", "--antigravity"),
+                      ("--claude", "--antigravity")):
+            with self.subTest(flags=flags):
+                before = snapshot(self.home)
+                error = self.cli("--profile", "antithesis", *flags, success=False)
+                for flag in ("--claude", "--codex", "--antigravity"):
+                    self.assertIn(flag, error)
+                self.assertEqual(snapshot(self.home), before)
+        self.profile("antithesis").write_bytes(b"Changed profile")
+        self.cli("--profile", "antithesis", "--claude", "--codex", "--antigravity")
+        for rel in (SHARED, *INSTRUCTIONS.values(), ANTIGRAVITY_INSTRUCTIONS):
+            self.assertEqual((self.home / rel).read_bytes(), b"Changed profile")
+
+    def test_conflicting_peer_after_a_matching_peer(self):
+        self.profile("pony").write_bytes(b"Recovery profile")
+        self.cli("--profile", "pony", "--claude", "--codex")
+        self.interrupt_at_publication("after", ANTIGRAVITY_INSTRUCTIONS,
+                                      "--profile", "pony", "--antigravity")
+        before = snapshot(self.home)
+        error = self.cli("--profile", "pony", "--claude", success=False)
+        self.assertIn("--antigravity", error)
+        self.assertEqual(snapshot(self.home), before)
+        self.cli("--profile", "pony")
+        for rel in (SHARED, *INSTRUCTIONS.values(), ANTIGRAVITY_INSTRUCTIONS):
+            self.assertEqual((self.home / rel).read_bytes(), b"Recovery profile")
+        self.assertFalse(list(self.home.rglob(".agent-install-*")))
+
+    def test_legacy_codex_skill_is_preserved_for_codex_after_antigravity_uninstall(self):
+        skill = self.home / SKILLS["codex"] / "one"
+        link(skill, self.repo / "skills/one", directory=True)
+        before = snapshot(self.home)
+        self.cli("--profile", "antithesis", "--antigravity", success=False)
+        self.assertEqual(snapshot(self.home), before)
+        self.cli("--profile", "pony", "--antigravity")
+        self.assertFalse(skill.is_symlink())
+        self.cli("--uninstall", "--antigravity")
+        self.assertEqual((skill / "SKILL.md").read_bytes(), b"one")
+        self.assertEqual((self.home / SHARED).read_bytes(), self.profile("pony").read_bytes())
+        self.cli("--uninstall", "--codex")
+        self.assertFalse(os.path.lexists(skill))
+        self.assertFalse(os.path.lexists(self.home / SHARED))
+
+    def test_old_codex_skill_ownership_and_interrupted_copy(self):
+        owned = Path(".agents/skills/one/SKILL.md")
+        staged = Path(".agents/skills/one/assets/nested.bin")
+        token = "12345678123456781234567812345678"
+        temporary = (self.home / staged).with_name(f".agent-install-{token}")
+        write(self.home / owned, b"old installed skill")
+        write(temporary, b"published before the interruption")
+        os.link(temporary, self.home / staged)
+        write(self.home / INSTRUCTIONS["codex"], self.profile("pony").read_bytes())
+        write(self.home / SHARED, self.profile("pony").read_bytes())
+        with closing(sqlite3.connect(self.home / ".agent-config-install.sqlite3")) as db:
+            db.execute("CREATE TABLE files (scope TEXT, path TEXT PRIMARY KEY, kind TEXT)")
+            db.execute("CREATE TABLE profiles (scope TEXT PRIMARY KEY, profile TEXT)")
+            db.execute("CREATE TABLE staged (scope TEXT, path TEXT PRIMARY KEY, token TEXT, operation TEXT)")
+            db.executemany("INSERT INTO files VALUES (?, ?, 'file')", [
+                ("codex", owned.as_posix()), ("codex", INSTRUCTIONS["codex"]), ("shared", SHARED)])
+            db.execute("INSERT INTO profiles VALUES ('codex', 'pony')")
+            db.execute("INSERT INTO staged VALUES ('codex', ?, ?, 'copy')", (staged.as_posix(), token))
+            db.commit()
+
+        args = ("--profile", "pony", "--antigravity")
+        before = snapshot(self.home)
+        self.cli(*args, "--dry-run")
+        self.assertEqual(snapshot(self.home), before)
+        self.cli(*args)
+        self.assertFalse(temporary.exists())
+        self.assertEqual((self.home / owned).read_bytes(), b"one")
+        self.assertEqual((self.home / staged).read_bytes(), bytes(range(256)))
+        self.cli("--uninstall", "--codex")
+        self.assertEqual((self.home / staged).read_bytes(), bytes(range(256)))
+        self.cli("--uninstall", "--antigravity")
+        for path in (owned, staged):
+            self.assertFalse(os.path.lexists(self.home / path))
+
+    def test_antigravity_preserves_existing_instructions_manifest_and_preferences(self):
+        local_paths = (ANTIGRAVITY_INSTRUCTIONS, ANTIGRAVITY_MANIFEST,
+                       ".gemini/antigravity-cli/settings.json", ".gemini/config/rules/local.md")
+        for rel in local_paths:
+            write(self.home / rel, rel.encode())
+        for args in (("--profile", "antithesis", "--antigravity"), ("--profile", "pony"), ("--uninstall",)):
+            self.cli(*args)
+            self.assertEqual((self.home / SKILLS["codex"] / "one/SKILL.md").is_file(), "--uninstall" not in args)
+            self.assertFalse((self.home / ".codex").exists())
+            for rel in local_paths:
+                self.assertEqual((self.home / rel).read_bytes(), rel.encode())
+
+    def test_antigravity_profile_size_limit_and_overflow_cleanup(self):
+        primary = self.home / ANTIGRAVITY_INSTRUCTIONS
+        rules_dir = self.home / ANTIGRAVITY_RULES
+        foreign = rules_dir / "personal.md"
+        write(foreign, b"user rule")
+        profile = self.profile("pony")
+        prefix = b"# First line\n" + b"x" * 12000 + b"\n"
+        heading = b"## Second section\r\n"
+        boundary = prefix + heading + b"b" * (23998 - len(prefix) - len(heading)) + "é".encode()
+        third = b"\n## Third section\n" + "á文🙂".encode() * 2000
+        inputs = (boundary, boundary + b"!", b"```example```\n" + boundary,
+                  b"Start with `<!--`.\n" + boundary,
+                  b"```md\n## Hidden\n```\n<!--\n## Hidden\n-->\n" + boundary,
+                  boundary + third + third, boundary,
+                  self.profile("antithesis").read_bytes(), profile.read_bytes())
+        for content in inputs:
+            with self.subTest(size=len(content)):
+                profile.write_bytes(content)
+                args = ("--antigravity", "--profile", "pony")
+                before = snapshot(self.home)
+                preview = self.cli(*args, "--dry-run")
+                self.assertEqual(snapshot(self.home), before)
+                actual = self.cli(*args)
+                self.assertEqual(actions(preview), actions(actual))
+                primary_body = primary.read_bytes()
+                self.assertLessEqual(len(primary_body), 24000)
+                primary_body.decode("utf-8")
+                rules = sorted(set(rules_dir.glob("*.md")) - {foreign})
+                self.assertEqual(bool(rules), len(content) > 24000)
+                bodies = [primary_body]
+                for number, path in enumerate(rules, 2):
+                    self.assertEqual(path.name, f"agent-profile-{number:03}.md")
+                    raw = path.read_bytes()
+                    self.assertLessEqual(len(raw), 24000)
+                    raw.decode("utf-8")
+                    header, delimiter, body = raw.partition(b"\n---\n")
+                    self.assertTrue(header.startswith(b"---\n"), path)
+                    self.assertEqual(delimiter, b"\n---\n", path)
+                    self.assertIn(b"trigger: always_on", header.splitlines(), path)
+                    self.assertTrue(body.startswith(b"## "), path)
+                    bodies.append(body)
+                self.assertEqual(b"".join(bodies), content)
+                self.assertEqual(foreign.read_bytes(), b"user rule")
+
+        profile.write_bytes(boundary + b"!")
+        self.cli("--antigravity", "--profile", "pony")
+        self.cli("--antigravity", "--uninstall")
+        self.assertEqual(set(rules_dir.glob("*.md")), {foreign})
+        self.assertFalse(os.path.lexists(primary))
+
+    def test_unrepresentable_sections_preserve_installed_profile(self):
+        flags = ("--antigravity", "--claude", "--codex")
+        self.cli("--profile", "pony", *flags)
+        before = snapshot(self.home)
+        header = b"## Overflow\n"
+        overflow = header + b"x" * (24000 - len(header))
+        self.profile("antithesis").write_bytes(b"# Primary\n" + overflow)
+        output = self.cli("--profile", "antithesis", *flags, success=False)
+        self.assertIn("24000", output)
+        self.assertEqual(snapshot(self.home), before)
+
+        body = b"# Profile\n## Example\n" + b"x" * 12000
+        for fence, close in ((b"```", b"```"), (b"~~~~", b"~~~~"), (b"<!--", b"-->")):
+            with self.subTest(fence=fence):
+                section = body + b"\n" + fence + b"\n## An example heading\n"
+                self.profile("antithesis").write_bytes(section + b"y" * 12000 + b"\n" + close)
+                output = self.cli("--profile", "antithesis", *flags, success=False)
+                self.assertIn("24000", output)
+                self.assertEqual(snapshot(self.home), before)
 
     def test_installed_profiles_assets_and_hooks(self):
         write(self.repo / "skills/two/__pycache__/tool.cpython-312.pyc", b"cache")
@@ -256,7 +478,8 @@ class InstallerTest(unittest.TestCase):
                 self.assertEqual(peer_skill.read_bytes(), b"peer's edit")
                 before = snapshot(self.home)
                 output = self.cli("--profile", "pony", f"--{name}", success=False)
-                self.assertIn("both", output.lower())
+                self.assertIn("--claude", output)
+                self.assertIn("--codex", output)
                 self.assertEqual(snapshot(self.home), before)
                 self.cli("--profile", "pony", "--claude", "--codex")
                 for rel in (SHARED, *INSTRUCTIONS.values()):
@@ -391,7 +614,8 @@ class InstallerTest(unittest.TestCase):
                     if migrate:
                         before = snapshot(self.home)
                         output = self.cli("--profile", "antithesis", f"--{name}", success=False)
-                        self.assertIn("both", output.lower())
+                        self.assertIn("--claude", output)
+                        self.assertIn("--codex", output)
                         self.assertEqual(snapshot(self.home), before)
                         self.cli("--profile", "pony", f"--{name}")
                         self.assertFalse((self.home / INSTRUCTIONS[name]).is_symlink())
@@ -608,7 +832,8 @@ runpy.run_path("install.py", run_name="__main__")
         self.assertEqual((self.home / INSTRUCTIONS["codex"]).read_bytes(),
                          self.profile("pony").read_bytes())
         output = self.cli("--profile", "pony", "--codex", success=False)
-        self.assertIn("both", output.lower())
+        self.assertIn("--claude", output)
+        self.assertIn("--codex", output)
         self.cli("--profile", "antithesis", "--claude", "--codex")
         self.cli("--profile", "antithesis", "--codex")
         for rel in (SHARED, *INSTRUCTIONS.values()):
@@ -787,6 +1012,24 @@ runpy.run_path("install.py", run_name="__main__")
         self.cli("--uninstall", "--claude", "--codex")
         for rel in (SHARED, *INSTRUCTIONS.values()):
             self.assertFalse(os.path.lexists(self.home / rel), rel)
+
+    def test_targeted_retry_after_first_harness_uninstalls(self):
+        self.cli("--profile", "pony", "--claude", "--codex")
+        result = self.fault_at_removal("deny", INSTRUCTIONS["codex"],
+                                       "--uninstall", "--claude", "--codex")
+        self.assertIn("injected removal failure", result.stderr)
+        self.assertFalse((self.home / INSTRUCTIONS["claude"]).exists())
+        self.cli("--uninstall", "--codex")
+        self.assertFalse((self.home / SHARED).exists())
+        self.cli("--profile", "antithesis", "--codex")
+
+    def test_targeted_retry_after_first_harness_switches_profile(self):
+        self.cli("--profile", "pony", "--claude", "--codex")
+        self.interrupt_at_publication("before", INSTRUCTIONS["codex"],
+                                      "--profile", "antithesis", "--claude", "--codex")
+        self.cli("--profile", "antithesis", "--codex")
+        for rel in (*INSTRUCTIONS.values(), SHARED):
+            self.assertEqual((self.home / rel).read_bytes(), self.profile("antithesis").read_bytes())
 
     def test_invalid_ownership_kind_is_reported_and_retained(self):
         self.cli("--profile", "pony", "--codex")
