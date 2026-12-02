@@ -6,7 +6,7 @@ disable-model-invocation: false
 
 # Autonomous Mode
 
-Sean names a goal and tells you to work to it on your own. Pursue the goal and decide internal questions under the active profile's "Internal engineering decisions" rule. Record each decision in a decision log and keep going. Sean follows the log while you work and can redirect a decision at any time.
+Sean names a goal and tells you to work to it on your own. Pursue the goal and decide internal questions under the active profile's "Internal engineering decisions" rule. Record each decision in a decision log and keep going. When you talk to Sean on internal Zulip, he follows the log while you work and can redirect a decision at any time.
 
 The results must meet the same standard as interactive work. Whether Sean is away or wants uninterrupted work, the mode works the same way.
 
@@ -14,7 +14,7 @@ The active profile says where to talk to Sean. When this skill says to post some
 
 ## When this is active
 
-The signal is Sean handing you a goal to carry to its endpoint on your own — telling you to keep going through the decisions instead of stopping at each one. He's usually said it by pairing the work ("work autonomously towards the goal," "keep going," "get to PR with this") with the record-keeping ("record any decisions you'd have stopped to ask me about," "record decisions we should review"). Both halves are the mode: pursue the goal yourself, and log the calls for Sean to review. Use those phrases to recognize when Sean starts autonomous mode, not to decide what to log. See "The decision log" below for what earns an entry.
+The signal is Sean handing you a goal to carry to its endpoint on your own — telling you to keep going through the decisions instead of stopping at each one. He's usually said it by pairing the work ("work autonomously towards the goal," "keep going," "get to PR with this") with the record-keeping ("record decisions we should review"). Both halves are the mode: pursue the goal yourself, and log the calls for Sean to review.
 
 It is an instruction, not a question. If Sean *asks* whether you could work this way, that's a question — answer it and wait (see "Answer questions, then wait" in the active profile). And if it's genuinely unclear whether he means this mode or just "keep going on this one step," ask before switching.
 
@@ -36,7 +36,7 @@ When another skill instructs you to load autonomous mode, its narrower limits ov
 
 ## Reviews, re-evaluation, and honesty
 
-- **Reviews still run.** Run the plan review loop and the pre-PR review loops. Decide an internal disputed finding or judgment call in a review under the active profile's "Internal engineering decisions" rule. Log the decision. Ask Sean when that rule or another approval rule says to ask. When you re-run a review loop, pass logged autonomous decisions on disputed findings as settled prior-review context (to the next reviewer in `/principle-review`, or to the synthesizer in `/pony-code-review` and `/pony-docs-review`).
+- **Reviews still run.** Run the plan review loop and the pre-PR review loops. Decide an internal disputed finding or judgment call in a review under the active profile's "Internal engineering decisions" rule. Log the decision. Ask Sean when that rule or another approval rule says to ask. When you re-run a review loop, pass logged autonomous decisions on disputed findings as settled prior-review context (to the next reviewer in `/principle-review`, or to the synthesizer in `/pony-code-review` and `/pony-docs-review`). On a goal that opens a PR, an open question raised during pre-PR review or post-PR suspected-issue vetting does not block opening the PR. Ask Sean on the active profile's channel, open the PR with the `do not merge` label (or as a draft PR if the repository has no `do not merge` label), and list the open question in the final report.
 - **Re-evaluation still happens.** Keep observing and re-orienting as you learn. If the plan stops making sense, change it — and log that.
 - **Honesty rules apply in full.** The decision log records the real decisions and the real reasoning, not a tidy story told after the fact. Same standard as everything else in the active profile.
 
@@ -46,13 +46,13 @@ Keep copious working notes in files as you go — the plan, findings, intermedia
 
 ## The decision log
 
-Log each choice where more than one option was defensible. Each entry:
+Log each choice that materially affects design, scope, behavior, structure, or tradeoffs when more than one option was defensible. Each entry:
 
 - **The decision** — what was in front of you.
 - **The options** — what you considered.
 - **The call** — what you chose, and the principle or evidence that supports it.
 
-When the options were interchangeable, log the choice and say so. After Sean answers a question you asked him, log the question and his answer.
+Include interchangeable choices at that level, and note that the options were interchangeable. Leave out routine local implementation details such as local variable names or private helper ordering. After Sean answers a question you asked him, record the question and his answer in your working-notes decision log so they appear in the final report. Do not post a duplicate message back to internal Zulip right after he answers.
 
 A step with only one defensible path is not a decision, no matter how much work it took or how much rode on it. Neither is anything that follows automatically from a decision already in the log: those consequences belong to the entry they came from, not to entries of their own.
 
@@ -60,7 +60,7 @@ The log is not a list of parked items. When you park an item, you leave an open 
 
 The decision log is also not a log of mistakes you caught and fixed. A command that misfired, a bug in your own work — these have a right answer, so they aren't decisions and don't go in the log. Leave corrected mistakes out of the report unless they still affect the result Sean will rely on. That's what separates a mistake from a backtrack (see "When you get stuck"), where the path you abandon is itself defensible — a real option, not an error — so you do log the switch.
 
-Keep the decision log in your working notes file, not in the PR. Post each entry as soon as you add it. On internal Zulip, read the replies in the topic before each post. Otherwise, write the entry in the conversation and continue. Read Sean's replies when he next writes.
+Keep the decision log in your working notes file, not in the PR. On internal Zulip, read the replies in the topic before each post, and post each new decision entry as soon as you add it. In the CLI, record entries in your working notes file as you work and present the full decision log in the final report.
 
 Keep the log in the order you made the decisions, start to finish. Each one was made standing on the ones before it, so the order is what shows Sean how you got where you got. A log sorted any other way hides that — he cannot see which later calls rest on an earlier one he disagrees with.
 
@@ -72,7 +72,7 @@ Getting stuck is not a reason to stop — it's usually a reason to back up. If y
 
 Stop only when:
 
-- **A question or approval blocks all remaining work** — you asked Sean a question or requested approval under this skill or the active profile, and no independent work remains. This covers questions under "Internal engineering decisions," public API approval before merge or release, and approval before a destructive action. Wait for the reply under the active profile's rules. On internal Zulip, keep checking the topic. Otherwise, state the open question or approval request in the conversation and end your turn.
+- **A question or approval blocks all remaining work** — you asked Sean a question or requested approval under this skill or the active profile, and no independent work remains (excluding open review or post-PR vetting questions on an open-PR goal, which ship with the `do not merge` label per "Reviews still run" above). This covers questions under "Internal engineering decisions," public API approval before merge or release, and approval before a destructive action. On internal Zulip, wait for the reply under the active profile's Zulip rules. In the CLI, post the open question or approval request and end your turn.
 - **The goal itself is wrong** — infeasible, or built on a broken premise. No path reaches it because it shouldn't be reached. Post that; don't bury "this whole thing is a mistake" in a log entry and plow on.
 - **Backtracking has run out** — you've tried the reasonable alternative paths and still can't reach the goal. Post where you got to and what you tried.
 - **A single decision has no defensible option** and blocks the goal, and backing up doesn't open another route. Rare — most decisions have a defensible option. When the "Internal engineering decisions" rule lets you decide, choose the most reasonable option and log the decision.

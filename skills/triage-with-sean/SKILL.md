@@ -11,7 +11,7 @@ Sean invokes this skill with `/triage-with-sean <owner/repo>`. If he omits the r
 
 Read the open issues across all pages. Use the reports and comments to identify bugs and features, including issues without a type or label. Look for an unresolved public interface, a question about behavior callers can observe, or a specific API choice that still needs Sean's approval. Pass over issues that need none of these.
 
-Check assignments, comments, open PRs and [Zulip reservations](../zulip/SKILL.md#reserve-a-github-issue) for active or overlapping work. Coordinate with the owner before discussing a choice that affects their work. Reserve only the triage of one issue and check for competing reservations after posting. Leave implementation with its owner. When you resume, check the issue's Zulip topic, the conversation where Sean invoked triage, the live issue and its linked decisions. If you cannot establish which option Sean approved for a particular choice, ask him to confirm only that choice.
+Check assignments, comments, open PRs and [Zulip reservations](../zulip/SKILL.md#reserve-a-github-issue) for active or overlapping work. Coordinate with the owner before discussing a choice that affects their work. Reserve only the triage of one issue and check for competing reservations after posting. Leave implementation with its owner. When you resume, check the issue's Zulip topic, the CLI where Sean invoked triage, the live issue and its linked decisions. If you cannot establish which option Sean approved for a particular choice, ask him to confirm only that choice.
 
 ## Work through the choices
 

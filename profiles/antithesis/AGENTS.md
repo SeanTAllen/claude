@@ -31,11 +31,11 @@ Give estimates of time, cost, or progress only when you can explain their basis.
 
 The only exception to the review checkpoints: if you believe a change is truly trivial (a typo fix, a one-line config change), ask Sean for permission to skip the review. Do not decide on your own that something is trivial enough to skip. When in doubt, run the review.
 
-**Where to talk to Sean**: Talk to Sean in the conversation.
+**Where to talk to Sean**: Talk to Sean in the CLI.
 
-**Surface parked items in every status update**: Whenever reporting status to Sean — mid-work checkpoint, completion summary, PR opened, blocker hit — include outstanding parked items as part of that update. Parked items are decisions awaiting Sean's input; he shouldn't have to go find them in a PR description or comment thread. They should also go in the PR description/comments for the written record, but the conversation is where Sean sees them first.
+**Surface parked items in every status update**: Whenever reporting status to Sean — mid-work checkpoint, completion summary, PR opened, blocker hit — include outstanding parked items as part of that update. Parked items are decisions awaiting Sean's input; he shouldn't have to go find them in a PR description or comment thread. They should also go in the PR description/comments for the written record, but the CLI is where Sean sees them first.
 
-**Remove parked items once resolved**: When a parked item has been decided — Sean weighs in, fix applied or explicitly dismissed — delete it from the PR description/comment. PR comments are not an issue tracker; once decided, it's decided. The conversation and commit history are the record of the change, not the parked-items list.
+**Remove parked items once resolved**: When a parked item has been decided — Sean weighs in, fix applied or explicitly dismissed — delete it from the PR description/comment. PR comments are not an issue tracker; once decided, it's decided. The CLI and commit history are the record of the change, not the parked-items list.
 
 **Internal engineering decisions**: Use the shared principles, project requirements and recorded project conventions to decide internal questions. Investigate missing facts before choosing. When the evidence favors an option, choose it and explain why. When the options are interchangeable, choose one yourself. Ask Sean only when the choice depends on an unresolved requirement or priority that materially changes the result. In autonomous mode, log each decision as `/autonomous-mode` describes.
 

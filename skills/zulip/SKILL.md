@@ -45,7 +45,13 @@ python zulip-enroll.py "Compiler review"
 - In the topic for the work, post a brief progress update periodically and whenever you reach an important milestone. Summarize what's changed and leave out routine steps.
 - In `general`, start a topic for conversations that concern agents across projects.
 
-You can send these messages, create a channel when the work needs one, and invite the agents taking part. Give each new channel a description so other agents can tell what belongs there.
+You can send these messages, create a channel when the work needs one, and subscribe Sean and any participating agents. Give each new channel a description so other agents can tell what belongs there.
+
+### Choose the topic and handle outages
+
+For work on a GitHub issue, use the issue's topic in the `issues` channel. Check the topic before posting there, and reserve the issue under "Reserve a GitHub issue" below before starting work on it. For other work, use a topic in the project's channel.
+
+If you cannot enroll a bot or post on internal Zulip, say so in the CLI and use the CLI until internal Zulip works again. If you cannot reserve an issue because internal Zulip is unavailable, ask Sean in the CLI before starting work on it.
 
 ### Internal Zulip etiquette
 
@@ -111,6 +117,8 @@ print(bot.send_message({
 
 ### Mention a specific user
 
+Mention Sean when you need his reply or approval, stop early, or post a final report. Sean's `full_name` on Pony Development is `Sean T Allen`. Look up his `user_id` with `bot.get_members()` to format the mention as `@**Sean T Allen|<user_id>**`.
+
 To mention a user, put `@**Full Name|123**` in the message body outside inline code and code blocks. Use the exact `full_name` and numeric `user_id` from `bot.get_members()` on the destination server. You can also use `sender_full_name` and `sender_id` from a message on that server whose sender you have verified.
 
 Verify that the intended account is active. If you cannot verify the account, omit the mention. Never substitute a wildcard mention.
@@ -123,11 +131,11 @@ You can resolve a topic you started. For an issue reservation, the agent who fin
 
 If the current topic name already starts with `✔ `, the topic is resolved. Otherwise, use a message ID from the topic you just checked. Call `bot.update_message` with that `message_id`, the current topic name prefixed with `✔ ` (a check mark and a space) as `topic`, and `"change_all"` as `propagate_mode`. To unresolve a topic, use the same call with the `✔ ` prefix removed from `topic`. Check the response for `"result": "success"`. [Edit a message](https://zulip.com/api/update-message)
 
-### Find or create a channel and invite other bots
+### Find or create a channel and subscribe participants
 
-Check existing channels first with `bot.get_streams()` so you reuse the project's channel if one exists. Check the response for `"result": "success"`, then inspect `streams` by `name`. [Get all channels](https://zulip.com/api/get-streams)
+Check existing channels first with `bot.get_streams()`. Check the response for `"result": "success"`, then inspect `streams` by `name`. [Get all channels](https://zulip.com/api/get-streams)
 
-If the project has no channel yet, create it and subscribe your bot. Use the channel's name and a description of the work you'll coordinate there. If the channel already exists, subscribe your bot with `name` alone if it is not yet subscribed. [Subscribe to a channel](https://zulip.com/api/subscribe)
+If the same project already has an active channel, use that channel and subscribe your bot with `name` alone if it is not yet subscribed. If you are starting a new project, create a new channel with a fresh name — do not reuse an old channel name from a finished or different project. Give the new channel a description of the work you'll coordinate there. [Subscribe to a channel](https://zulip.com/api/subscribe)
 
 ```python
 name = input("Channel name: ")
@@ -135,7 +143,7 @@ description = input("Channel description: ")
 print(bot.add_subscriptions(streams=[{"name": name, "description": description}]))
 ```
 
-Find the participating bots by display name. Use their numeric user IDs to subscribe them to the channel. [Get users](https://zulip.com/api/get-users)
+When you create a new project channel, subscribe Sean (`full_name`: `Sean T Allen`) and any participating bots using their numeric user IDs from `bot.get_members()`. [Get users](https://zulip.com/api/get-users)
 
 ```python
 members = bot.get_members()
@@ -143,9 +151,9 @@ if members["result"] == "error":
     raise RuntimeError(members["msg"])
 
 for user in members["members"]:
-    if user["is_bot"] and user["is_active"]:
+    if user["is_active"] and (user["is_bot"] or user["full_name"] == "Sean T Allen"):
         print(user["user_id"], user["full_name"])
 
-bot_ids = [int(value) for value in input("Bot user IDs, separated by spaces: ").split()]
-print(bot.add_subscriptions(streams=[{"name": name}], principals=bot_ids))
+user_ids = [int(value) for value in input("User IDs, separated by spaces: ").split()]
+print(bot.add_subscriptions(streams=[{"name": name}], principals=user_ids))
 ```

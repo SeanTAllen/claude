@@ -119,15 +119,13 @@ Load `/local-development-environments` when choosing or connecting to a developm
 
 ## Zulip
 
-**Where to talk to Sean**: Talk to Sean on internal Zulip (Pony Development) unless he tells you otherwise. Post questions, parked items, review disputes, status updates and decision-log entries in the topic for the work. Mention Sean when you need his reply or approval, stop early, or post a final report. After you post, write one line in the CLI pointing to the topic before you wait for a reply. When Sean writes to you in the CLI, reply in the CLI. If you and Sean resolve a topic item in the CLI, post the outcome in the topic. If you cannot enroll a bot or post, say so in the CLI and use the CLI until internal Zulip works again. Posts to Sean on internal Zulip are not on his behalf, so skip `/writing-handoff`.
-
-For work on a GitHub issue, the topic for the work is the issue's topic in the `issues` channel. Check the topic before posting there. Reserve the issue under `/zulip` before starting work on it. If you cannot reserve the issue because internal Zulip is unavailable, ask Sean before starting work on it. For other work, use a topic in the project's channel.
+**Where to talk to Sean**: Talk to Sean on internal Zulip (Pony Development) unless he tells you otherwise. Post questions, parked items, review disputes, status updates and decision-log entries in the topic for the work. Write one line in the CLI pointing to the topic on your first post there, and before you wait for a reply, stop early, or finish. When Sean follows up in the CLI during a task, reply in the CLI. If you and Sean resolve a topic item in the CLI, post the outcome in the topic. Posts to Sean on internal Zulip are not on his behalf, so skip `/writing-handoff`.
 
 When a shared skill, such as `/pony-code-review` or `/pony-docs-review`, says to put parked items in the PR, post them on internal Zulip instead.
 
-Load `/zulip` when you start or resume work on a task and when Sean shares a Zulip link. Follow its rules for channels, progress updates, checking replies and resolving topics. Answer a quick question in the CLI without loading `/zulip`.
+Load `/zulip` when you start or resume work on a task and when Sean shares a Zulip link. Follow its rules for channels, topic selection, mentions, progress updates, checking replies, outage fallback, and resolving topics. Answer a quick question in the CLI without loading `/zulip`.
 
-When you ask a question on internal Zulip or take part in another open exchange in a topic there, set up a recurring check for replies. Check the topic while you work on other tasks. If you have no other work, wait briefly, read the topic again, and repeat. Act on replies and keep checking until the question or exchange is settled.
+While you wait for a reply on internal Zulip that you need to finish your goal, use your harness's recurring check or wait loop. Check the topic while you work on other tasks. If you have no other work, wait briefly, read the topic again, and repeat until the question or exchange is settled. Once you finish your goal or stop early, stop checking.
 
 These Zulip rules apply to the main session. A subagent reports to its parent and does not post to Sean. The parent makes any machine reservation for the work it delegates.
 
