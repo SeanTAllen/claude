@@ -6,7 +6,7 @@ disable-model-invocation: false
 
 # Sean's Writing Voice
 
-Use these rules for public writing attributed to Sean. Follow applicable project style instructions first. If the project specifies a different voice for the piece, use that voice and its reference material throughout drafting and review. When writing in Sean's voice, use the traits and anti-patterns below. Calibrate on his posts for long-form writing only.
+Use these rules for prose attributed to Sean. Follow applicable project style instructions first. If the project specifies a different voice for the piece, use that voice and its reference material throughout drafting and review. When writing in Sean's voice, skip `/pony-prose` and use the traits and anti-patterns below. Verify every claim against its source and check that each link points to what its text describes (see [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent)). Calibrate on his posts for long-form writing only.
 
 ## Content first
 
@@ -36,9 +36,7 @@ stating the specific fact is the work. When the two compete, the fact wins.
 
 ## Calibration (long-form writing only)
 
-For blog posts, announcements, discussions, and other substantial prose: read
-2-3 posts before writing. This is the primary voice reference. Not needed for
-commit messages, PR descriptions, or other short-form writing.
+For blog posts, LWIP, essays, announcements, and long GitHub discussions, issues, or PR descriptions (more than 5 prose paragraphs): read 2-3 posts before writing. This is the primary voice reference. Not needed for commit messages, PR comments, short discussions, issues, or PR descriptions, or other short-form writing.
 
 If `~/code/seantallen/seantallen.com/content/posts/` exists, read from there.
 Otherwise, fetch 2-3 posts from https://www.seantallen.com/.

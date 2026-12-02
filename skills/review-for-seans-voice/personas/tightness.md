@@ -13,9 +13,7 @@ the source bundle too, because the main tightness failure is reproducing a linke
   discussion, compare the draft's prose to that source. A highlight or summary should
   point and compress, not restate the linked thing. If a paragraph reproduces what it
   links to, flag it — the work is done by the link; the draft should summarize.
-- **Wrong altitude.** A commit message that tours the change instead of saying why. An
-  LWIP highlight written at the length of the post it links. A short artifact carrying a
-  long artifact's machinery. Name the altitude mismatch and the cut.
+- **Wrong altitude.** A long PR description with a file-by-file walkthrough of the diff instead of a summary of why the change matters. An LWIP highlight written at the length of the post it links. A GitHub issue carrying a blog post's machinery. Name the altitude mismatch and the cut.
 - **Filler and padding.** Sentences that restate the prior one, throat-clearing, hedges
   that add nothing, props that pad to look thorough.
 

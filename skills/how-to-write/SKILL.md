@@ -1,6 +1,6 @@
 ---
 name: how-to-write
-description: "How to write prose with a narrative, including blog posts, LWIP, issues, discussions, and commit messages. Identify the audience, outline the narrative, write plainly, and revise the structure before adding flourish."
+description: "How to write prose with a narrative, including blog posts, LWIP, essays, announcements, discussions, and long issues or PR descriptions. Identify the audience, outline the narrative, write plainly, and revise the structure before adding flourish."
 disable-model-invocation: false
 ---
 
@@ -12,11 +12,9 @@ structured, or worth the reader's time. The cure is not a longer list of things
 to check. It is a process — an order of operations that forces the real content
 and the structure first and treats flourish as the last, optional move.
 
-This is that process. It is the same for prose that carries a narrative: a blog
-post, a Last Week in Pony entry, a discussion, an issue, a commit message. Each
-form has its own shape. How you go about writing is one thing.
+This is that process. It is the same for prose that carries a narrative: a blog post, a Last Week in Pony entry, an essay, an announcement, a discussion, or a long issue or PR description. Each form has its own shape. How you go about writing is one thing.
 
-Code comments, docstrings, release notes and READMEs need plain prose. Use the routing in `/writing-handoff` to choose the style and rulebooks for those forms.
+Code comments, docstrings, release notes, and READMEs need plain prose. Follow the active profile's "Other new prose" rule for those forms. Commit messages, PR comments, and short issues, discussions, or PR descriptions skip this narrative process; follow `references/github.md` in `/git-workflow` and the active profile's "Writing attributed to Sean" rule directly.
 
 ## The process
 
@@ -94,14 +92,10 @@ step; the same move applies to every form.
 
 ## The same process, any form
 
-This is form-agnostic across the narrative forms. A blog post, a Last Week in
-Pony entry, a GitHub discussion, an issue, a PR description, a commit message —
-each one runs this same process. What changes is the form laid on top:
+This is form-agnostic across the narrative forms. Use this same process for a blog post, a Last Week in Pony entry, an essay, an announcement, a GitHub discussion, or a long issue or PR description. What changes is the form laid on top:
 
-- the form's structure (a commit message's subject and body is not a blog post's
-  arc),
-- what counts as "important," and how much room it gets (a commit message
-  breathes in a sentence; a blog post breathes in a section),
+- the form's structure (a long issue's problem statement or a PR summary is not a blog post's arc),
+- what counts as "important," and how much room it gets (a long issue breathes in a paragraph; a blog post breathes in a section),
 - the form's own conventions.
 
 Load the skill for the form you are writing (`/blog-post`, `/sean-lwip`, and so on). This skill is the process underneath all of them.
@@ -116,12 +110,7 @@ them live in `/seans-voice` (the full rulebook) and `/review-for-seans-voice`
   their own experience, or does it need them to know what you know? A fact that
   only lands for someone who read what you read buries the piece, however true
   and however well sourced. Run this against every step after, not just this one.
-- **Outline / examine structure (2, 4):** Is it an actual narrative — a question
-  that stays open and a payoff that answers it — or a set of explanations in the
-  order things happened? Don't give the answer away in the title or the opening.
-  The hook sells why the reader should care; it is not for explaining mechanics
-  or admiring itself. Don't reach for section headers a short piece doesn't need;
-  a short narrative flows.
+- **Outline / examine structure (2, 4):** Is it an actual narrative — a question that stays open and a payoff that answers it — or a set of explanations in the order things happened? For story-arc forms (blog posts, essays, walkthroughs), do not give the answer away in the title or the opening; for GitHub issues, PR descriptions, and decision discussions, state the problem, summary, or claim up front and connect the body by cause and effect. The hook sells why the reader should care; it is not for explaining mechanics or admiring itself. Do not reach for section headers a short piece does not need; a short narrative flows.
 - **Write it plain (3):** State the plain fact; never dress it up (`/seans-voice`
   "Content first"). No anthropomorphizing, and not just of tools — of any noun: a
   bug, the data, a test, the layout, an order, the runtime, the seed. Don't
@@ -138,4 +127,4 @@ a draft was reviewed when it wasn't.
 
 ## Where this sits
 
-Use `/writing-handoff` to choose the style and reviews for the piece. Follow applicable project instructions throughout this process.
+Follow the active profile's "Writing attributed to Sean" rule to choose the style and reviews for the piece. Follow applicable project instructions throughout this process.

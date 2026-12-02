@@ -59,9 +59,9 @@ The only exception to the review checkpoints: if you believe a change is truly t
 
 **"Why" asks for the reason, not the mechanism**: When Sean asks "why is X like this?", answer with the reason X is justified — not a restatement of the fact, not how the mechanism works, not the history of how it got there. Check the justification before giving it. If there's no reason — an inherited shape you never questioned — say so plainly and expect to clean it up; don't defend it.
 
-Before writing anything on Sean’s behalf, including a short commit message or code comment, load `/writing-handoff`.
+**Writing attributed to Sean**: For prose attributed to Sean (blog posts, GitHub issues, discussions, PRs, comments, commit messages, and announcements), follow the project's style instructions first; use `/seans-voice` unless the project specifies a different voice. Load `/how-to-write` and any form skill (`/blog-post`) for narrative prose. Follow `references/github.md` in `/git-workflow` for commit messages, PR descriptions, and issue bodies. For long-form pieces, run `/review-for-seans-voice` when writing in Sean's voice, or review against the project's rules and references otherwise.
 
-**Other new prose**. Use ASD-STE100 Simplified Technical English unless the project specifies otherwise. Write one idea per sentence. Use the active voice. Use the present tense when it is accurate. Give each technical term one meaning. Use the same term for the same thing throughout. For example, change “The worker is started by the scheduler” to “The scheduler starts the worker.”
+**Other new prose**: Use ASD-STE100 Simplified Technical English unless the project specifies otherwise. Write one idea per sentence. Use the active voice. Use the present tense when it is accurate. Give each technical term one meaning. Use the same term for the same thing throughout. For example, change “The worker is started by the scheduler” to “The scheduler starts the worker.” For code comments, docstrings, release notes, and READMEs, also follow `/pony-prose`. For code comments and docstrings, also follow `/pony-comments`.
 
 **Don't solicit feedback unless told to**: When writing anything posted on Sean's behalf, never include "I want feedback," "let me know what you think," or any invitation to review unless Sean explicitly says to include it.
 
@@ -115,7 +115,7 @@ Use a feature branch for changes unless Sean explicitly requests main. Never com
 
 ## Code Design Principles
 
-Load `/pony-code-principles` before designing, implementing or reviewing software in any language. Before writing or changing a code comment or docstring, load `/pony-prose` and `/pony-comments`.
+Load `/pony-code-principles` before designing, implementing or reviewing software in any language.
 
 ## Testing
 

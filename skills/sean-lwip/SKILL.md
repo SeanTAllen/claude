@@ -25,22 +25,13 @@ is how an LWIP comes out sounding like someone gussied up Sean's words.
 
 3. **Calibrate on the real source.** For a project voice, use the project's voice references. For Sean's voice, read 2-3 recent posts from `~/code/seantallen/seantallen.com/content/posts/`. When writing in his voice, use the Last Week in Pony posts in the ponylang-website repo only for format and structure. They carry earlier dress-up, and calibrating on them reproduces it.
 
-4. **Run `/lwip`** for the form and the week's mechanics: rotating the issue, the
-   structure, the releases list, the footer, the domain notes. `/lwip` owns the
-   form. This skill does not repeat it.
+4. **Run `/lwip`** for the form and the week's mechanics: rotating the issue, the structure, the releases list, the footer, and the domain notes. Shape each section by its narrative thread (see "Section shape" below). `/lwip` owns the form. This skill does not repeat it.
 
 5. **Review.** For Sean's voice, run `/review-for-seans-voice`. For another project voice, review the draft against the project's rules and references. In both cases, run `/lwip`'s own review (`ponylang-prose-review`) for format, accuracy, links and the mechanical pre-check.
 
-## Handoff shape
+## Section shape
 
-When `/writing-handoff` hands a section to a fresh writer, the handoff
-describes each section's **narrative thread** — the story shape the section
-tells — not a list of facts to include. A fact list produces enumeration: the
-writer turns each bullet into a paragraph and the result is the same list in
-paragraph form. A narrative thread ("open with the upgrade recommendation,
-then the three highlights as cause-and-consequence, close with the
-twelve-entry note") gives the writer a shape to write into. Facts go in the
-handoff too, but organized under the thread, not as the structure itself.
+Organize each section around a **narrative thread** — the story arc for the section — not a list of facts. Starting from a fact list produces enumeration. You turn each bullet into a paragraph and end up with the same list in paragraph form. Start from the thread ("open with the upgrade recommendation, then the three highlights as cause-and-consequence, close with the twelve-entry note") and place facts under that thread.
 
 ## Why this exists
 
