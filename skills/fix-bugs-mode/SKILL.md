@@ -15,7 +15,7 @@ Reserve one issue at a time. On resumption, compare your autonomous-mode notes w
 
 Read the repository's open issues across all pages. Include issues whose reports describe bugs even if they lack a bug type or label. Check assignments, issue comments, open PRs and the repository's issue reservations on Zulip. Compare symptoms, affected code and likely fixes across issues. Pass over work someone else owns and work that would interfere with another fix.
 
-If a fix requires a public API change, take the issue only if the issue and any decisions it links to specify the interface and its behavior in enough detail to implement and verify the fix. If a public API choice remains open, leave the issue for triage and continue with the queue. A fix that restores documented behavior through the existing public API remains eligible.
+If a fix requires a public API change, take the issue only if the issue and any decisions it links to specify the interface and its behavior in enough detail to implement and verify the fix. If a public API choice remains open, leave the issue for [triage with Sean](../triage-with-sean/SKILL.md) and continue with the queue. A fix that restores documented behavior through the existing public API remains eligible.
 
 Among the bugs you can fix with the available evidence, prefer those that need the fewest decisions from Sean.
 
