@@ -5,7 +5,7 @@ description: Use when Sean asks to work through a repository's bug queue in fix-
 
 # Fix bugs in a repository
 
-Sean can invoke this mode with `/fix-bugs-mode <owner/repo>` or explicitly ask you to fix bugs from a named repository's queue and merge their PRs. If he requests the mode without naming the repository, ask which repository to use. A request to fix one bug covers only that bug. Only an explicit queue request authorizes Zulip coordination, pushes, PRs, merges and issue closeout within his filters and limits.
+Sean can invoke this mode with `/fix-bugs-mode <owner/repo>` or explicitly ask you to fix bugs from a named repository's queue and merge their PRs. If he requests the mode without naming the repository, ask which repository to use. A request to fix one bug covers only that bug. Both individual and queue requests authorize assigning the claimed issue to Sean and removing him if you release it without a fix. Only an explicit queue request authorizes Zulip coordination, pushes, PRs, merges and issue closeout within his filters and limits.
 
 Load [autonomous mode](../autonomous-mode/SKILL.md), [Zulip](../zulip/SKILL.md) and the [Git workflow](../git-workflow/SKILL.md). Follow the active profile and the repository instructions, including any checkout restrictions.
 
@@ -19,9 +19,9 @@ If a fix requires a public API change, take the issue only if the issue and any 
 
 Among the bugs you can fix with the available evidence, prefer those that need the fewest decisions from Sean.
 
-Refresh the issue, PRs and reservations before claiming. Follow the Zulip issue reservation procedure and check again after posting. During diagnosis, compare the actual cause and fix with other active work. If you discover overlap, coordinate with the other owner before continuing.
+Refresh the issue, PRs and reservations before claiming. Follow the Zulip issue reservation procedure and check again after posting. Once you confirm the reservation, follow the [GitHub assignment procedure](../git-workflow/SKILL.md#assign-an-issue-when-you-take-a-bug-fix) before starting diagnosis. During diagnosis, compare the actual cause and fix with other active work. If you discover overlap, coordinate with the other owner before continuing.
 
-If diagnosis uncovers an open public API choice, record which decision is missing and leave the issue for triage. If you verify the bug is already fixed, record the evidence. If reasonable diagnosis leaves you unable to proceed, record what you checked and what you still need. In each case, post your findings and the state of any branch or PR in the issue topic. Release or hand off the reservation before moving to another issue. Reconsider a deferred issue when new information lets you proceed.
+If diagnosis uncovers an open public API choice, record which decision is missing and leave the issue for triage. If you verify the bug is already fixed, record the evidence. If reasonable diagnosis leaves you unable to proceed, record what you checked and what you still need. In each case, post your findings and the state of any branch or PR in the issue topic. Follow the assignment procedure to remove Sean before releasing or handing off the reservation. Then move to another issue. Reconsider a deferred issue when new information lets you proceed.
 
 ## Fix the bug
 
