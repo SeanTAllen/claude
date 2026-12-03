@@ -108,6 +108,11 @@ python3 ~/.claude/skills/zulip/zulip-client.py members \
   --config "$BOT_ZULIPRC" --active-only --search "Sean T Allen"
 ```
 
+Follow-up mentions when waiting on Sean:
+
+- If your message needs Sean's reply or approval and you did not `@`-mention him, and he has not responded after **15 minutes**, send one short follow-up `@`-mentioning him so the message does not get lost.
+- If you did `@`-mention him (in the original message or in that 15-minute follow-up) and he has not responded after **1 hour**, send **at most one** reminder `@`-mention in case he missed it — never more than one reminder `@`-mention per waiting item. After that reminder, keep waiting quietly on your recurring schedule until he responds.
+
 To mention a user, put `@**Full Name|123**` in the message body outside inline code and code blocks. Use the exact `full_name` and numeric `user_id` from `members` on the destination server (or `sender_full_name` and `sender_id` from a message on that server). Verify that the intended account is active. If you cannot verify the account, omit the mention. Never substitute a wildcard mention.
 
 To check a draft without sending it, run `render` and verify the rendered HTML contains `user-mention` with the intended `data-user-id` and without the `silent` class:
