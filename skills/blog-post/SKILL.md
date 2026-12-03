@@ -222,40 +222,18 @@ fragments that describe topics but don't state a status.
 Fixed: an intro that promises noun phrases ("what you won't find")
 followed by noun phrases that complete the sentence.
 
-## First-draft self-audit
+## First-draft self-check
 
-A draft is not ready for review until it has passed this audit, run on your
-own draft before any reviewer sees it. Drafting spends its attention on what
-to say; voice and craft slip because they compete with content for the same
-budget. The audit recovers them with focused passes, each reading the whole
-draft for one thing with nothing else to weigh.
+Before running `/review-for-seans-voice`, do one focused self-check on your own draft against the selected style and these blog-post traps:
 
-Start with a pass against the selected style. Follow its self-review instructions where it has them, and give concrete evidence from the draft for each check.
-
-Then the passes specific to a blog post, the same way — one focus each:
-
-1. **Framing / offloading.** Prose that talks about the writing instead of the
-   subject — "this post," "the second post walked X," "as I mentioned." Body
-   prose stands on its own legs, in the present, about the subject; the intro's
-   navigation links are the only place to name other posts. Also catch "go read
-   X for context" where the context belongs inline (see "Don't offload
-   context").
-
-2. **Ghosts.** The sweep from "Sweep for ghosts after cutting prior-version
-   framing" — *still* / *new* / *now* / *no longer* / *instead of* left hanging.
-
-3. **Narrative, not enumeration.** Each section: a story (a problem the reader
-   hits, its answer, then the next problem) or a list of "also, feature N"? If
-   every paragraph reduces to "here's another thing," the section is
-   enumeration.
-
-The audit is the first line of defense. The review pipeline below is the
-second. If a reviewer is still catching anthropomorphizing or rushing, the
-audit was skipped or rushed.
+- **Content and voice**: Verify each sentence carries a real fact under any color, and check for anthropomorphizing, unclear antecedents, inflated claims, and AI tells (see `/seans-voice`).
+- **Framing / offloading**: Cut prose that talks about the writing ("this post", "as I mentioned") and bring needed context inline instead of pointing readers to another post.
+- **Ghosts**: Sweep for hanging *still* / *new* / *now* / *no longer* / *instead of* words left after cutting prior-version framing.
+- **Narrative, not enumeration**: Confirm each section follows a story (problem → answer → next problem) rather than a list of "also, feature N".
 
 ## Review pass
 
-After `/principle-review`, run `/review-for-seans-voice` when writing in Sean's voice (or review against the project's rules, references, and review instructions if the project specifies another voice). Check the post's claims against its sources, including linked posts, release notes and the originating issue or discussion. Run the applicable checks in [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent).
+Run `/review-for-seans-voice` when writing in Sean's voice (or review against the project's rules, references, and review instructions if the project specifies another voice). Check the post's claims against its sources, including linked posts, release notes and the originating issue or discussion. Run the applicable checks in [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent).
 
 ## Workflow steps
 
@@ -268,8 +246,7 @@ After `/principle-review`, run `/review-for-seans-voice` when writing in Sean's 
 
 3. **Draft an outline.** Name each section and identify the narrative
    arc within it. If you can't articulate the arc in a sentence, the
-   section will end up as enumeration. Run `principle-review` on the
-   outline before writing prose.
+   section will end up as enumeration.
 
 4. **Present the outline to Sean and wait for approval.** Don't write
    prose until Sean has seen and approved the outline. Surface parked
@@ -280,25 +257,15 @@ After `/principle-review`, run `/review-for-seans-voice` when writing in Sean's 
    Don't inflate. Don't extend metaphors. Watch for ghosts. Keep
    sections narrative, not enumerative.
 
-6. **First-draft self-audit.** Run every pass in "First-draft
-   self-audit" above on your own draft, producing the concrete evidence
-   for each. This is the gate before any reviewer sees the draft.
+6. **First-draft self-check.** Run the self-check above. If it turns up structural problems rather than line edits, revisit the outline (step 4) instead of patching forward.
 
-7. **Self-review loop.** Lightweight single-agent `principle-review`.
-   Iterate until clean.
+7. **Voice/craft review.** Follow “Review pass” above. Apply the Fix findings and surface the Park findings for Sean.
 
-8. **Re-evaluate the outline.** After the self-review, assess whether
-   findings indicate a problem with the outline or approach, not
-   just the prose. If the outline's structure is wrong, go back to
-   step 4 rather than patching forward.
+8. **Build verification.** Run whatever the project requires to
+   verify the post renders (the project instruction file has the specifics).
+   Re-read the rendered output — issues visible in rendered form
+   (broken layout, missing images, formatting that doesn't land)
+   aren't always visible in source.
 
-9. **Voice/craft review.** Follow “Review pass” above. Apply the Fix findings and surface the Park findings for Sean.
-
-10. **Build verification.** Run whatever the project requires to
-    verify the post renders (the project instruction file has the specifics).
-    Re-read the rendered output — issues visible in rendered form
-    (broken layout, missing images, formatting that doesn't land)
-    aren't always visible in source.
-
-11. **Open the PR.** Feature branch, squashed commit, `Closes #N`
-    in the body if there's an associated issue.
+9. **Open the PR.** Feature branch, squashed commit, `Closes #N`
+   in the body if there's an associated issue.

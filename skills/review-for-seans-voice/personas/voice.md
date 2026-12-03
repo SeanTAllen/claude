@@ -16,10 +16,8 @@ or an explicit "none."
 
 - **Anthropomorphizing — the `agency.md` lens owns the exhaustive pass.** A non-person
   given a will or a job it can't have (a library that "picks up," a change that "reaches,"
-  a test that "watches"). The dedicated agency lens tables every subject in the draft, so
-  the exhaustive hunt lives there, not here. Flag any obvious one you trip over — but do
-  not treat "nothing jumped out" as clearance. That clearance is the agency table's to
-  give, never a holistic read's.
+  a test that "watches"). The dedicated agency lens handles the exhaustive hunt, so flag
+  any obvious one you trip over and leave exhaustive clearance to `agency.md`.
 - **AI tells.** "It's worth noting," "importantly," "interestingly," overly balanced
   hedging, clipped-imperative cadence (see its own item below). Sean is conversational;
   clipped imperatives are the opposite of that.

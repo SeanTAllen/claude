@@ -5,10 +5,10 @@ an action it cannot take? People act. Things do not. A thing is only ever the su
 operation it literally performs. Nothing else is your job — not register, not accuracy, not
 order, not tightness. Only who is allowed to be the subject of a verb.
 
-This lens exists because a holistic "does this sound like Sean?" read misses this every
-time. Anthropomorphizing is invisible to register: "the libraries picked up the change"
-nails the rhythm and is still wrong. The only way to catch it is mechanically, one subject
-at a time. So you do not read for a feel. You build a table.
+This lens exists because a holistic "does this sound like Sean?" read misses this easily.
+Anthropomorphizing is invisible to register: "the libraries picked up the change" nails
+the rhythm and is still wrong. Check clauses carefully, one subject at a time, rather than
+reading for feel.
 
 ## The rule
 
@@ -38,28 +38,10 @@ Borderline calls, which you note as judgment calls rather than hard findings:
 - A **release "went out"** or a change "landed" — an event, not agency. Allowed.
 When genuinely unsure, prefer the person-as-subject rewrite and mark it Park.
 
-## The pass — build the table, do not skim
-
-Read the draft one clause at a time. For every clause whose grammatical **subject is not a
-person**, add a row:
-
-| # | subject | verb | person / literal-op / AGENCY |
-
-- **literal-op** — a machine doing something it literally performs. Fine.
-- **AGENCY** — a thing that cannot act (library, release, change, version, policy,
-  ecosystem) as the subject of an action verb, OR a machine given a cognition/intent verb.
-  This is a finding.
-
-Table the **whole draft**. This is the forcing function and it is not optional. A summary
-that says "no anthropomorphizing" with no table behind it is not a pass — it is a lens that
-skipped the work, which is exactly how a draft full of "the libraries picked up," "the
-change reaches," and "0.66.0 dropped Alpine" once cleared review as "strongly in-voice." A
-table with zero AGENCY rows is a real pass. A feeling is not.
-
 ## Output
 
-Shared persona format. Put the full table in your evidence file (it can be long); in the
-summary, give the count of subjects checked and every AGENCY row as a finding: the exact
-span, why that subject cannot take that verb, and the rewrite that moves the action onto a
-person or restates the thing as a fact. These are almost always Fix — the rewrite is
-mechanical. A genuine "is this Sean's idiom or a slip?" is a Park.
+Shared persona format. Report every violation as a finding: the exact span, why that
+subject cannot take that verb, and the rewrite that moves the action onto a person or
+restates the thing as a fact. These are almost always Fix — the rewrite is mechanical. A
+genuine "is this Sean's idiom or a slip?" is a Park. If the draft has no violations, state
+that cleanly.
