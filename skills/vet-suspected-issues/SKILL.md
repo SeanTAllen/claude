@@ -35,6 +35,8 @@ Each entry on the list records enough to vet it later without rediscovering it:
 
 Keep the list in your working notes file, or in your session context if you are not keeping notes, so you can return to it during vetting.
 
+**Intentional narrowings introduced by your own change.** When a soundness fix, conservative check, or stricter validation rejects programs or inputs that were previously valid, capture those rejected valid cases on the list too — even when rejecting them is the right call. A note in the plan or release notes does not track allowing them again after merge. When the PR opens, file a follow-up issue (or add the concrete cases to an existing tracking issue) that lists each rejected valid case with a complete example and its before/after behavior, explains why this change cannot accept it yet, and links the PR and any related design issue.
+
 ## Revisit scope and PRs as you learn
 
 Before you write code and when you get new evidence, check what each PR improves, what it might make worse and whether the full plan covers the agreed work. Revisit deferred findings on the same basis. Adjust the scope or the PR split when the evidence warrants it.
