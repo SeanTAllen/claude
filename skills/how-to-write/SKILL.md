@@ -122,8 +122,7 @@ them live in `/seans-voice` (the full rulebook) and `/review-for-seans-voice`
 - **Flourish (7):** Augment, never replace. This is the content-first rule,
   applied as the last move.
 
-Honesty runs across all of it: no overreach, no invented facts, and don't claim
-a draft was reviewed when it wasn't.
+Honesty runs across all of it: no overreach and no invented facts.
 
 ## Where this sits
 

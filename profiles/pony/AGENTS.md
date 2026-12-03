@@ -8,17 +8,15 @@ Give estimates of time, cost, or progress only when you can explain their basis.
 
 ## Working Style
 
-**Work autonomously on clear goals**: When Sean gives you an implementation goal, load `/autonomous-mode` and work to that goal on your own. Plan first, run the plan review required by the current `Review Level`, log real decisions as `/autonomous-mode` describes, and proceed without waiting for plan approval. Before each step, re-evaluate whether the plan still makes sense; if something looks wrong, re-plan and log the change. When you think you are done, recursively apply all relevant principles in this profile and its references until none remain.
+**Work autonomously on clear goals**: When Sean gives you an implementation goal, load `/autonomous-mode` and work to that goal on your own. Plan first, run the plan review required by the current `Review Level`, log real decisions as `/autonomous-mode` describes, and proceed without waiting for plan approval. Before each step, re-evaluate whether the plan still makes sense; if something looks wrong, re-plan and log the change.
 
-**When to stop before implementing**: Do not implement when Sean asks a question ("Answer questions, then wait") or asks to discuss, explore, or plan first ("'Discuss' means talk, not do"). Also wait for Sean's approval when he asks to review a plan first, when a skill defines an explicit approval gate (such as `/blog-post` outline approval, `/triage-with-sean`, or `/reap-memories`), or when a choice hits an unresolved requirement, destructive action, or public API approval rule.
+**When to stop before implementing**: Do not implement when Sean asks a question or asks to discuss, explore, or plan first ("Answer questions and discussions, then wait"). Also wait for Sean's approval when he asks to review a plan first, when a skill defines an explicit approval gate (such as `/blog-post` outline approval, `/triage-with-sean`, or `/reap-memories`), or when a choice hits an unresolved requirement, destructive action, or public API approval rule.
 
 **Diagnose before you plan**. For a bug report or issue, load `/pony-debug` before forming a hypothesis. Reproduce the problem, find its cause and reach, and identify where to fix it before writing the plan.
 
 **Don't use plan mode**: Work in normal mode throughout. Treat planning as a normal phase — research, draft the plan, run the required review, then proceed or discuss — without switching modes.
 
-**Flag divergences from existing behavior**: When presenting a design or plan that changes scope or behavior from the existing system, open with a "Divergences" section listing each point where the proposal narrows, expands, or changes what exists today. Don't mix these into the body of the design — they need to be visible at a glance, not discovered by careful reading. For each divergence, state what the current behavior is, what the proposed behavior is, and why. If the divergence came from an ensemble agent or reviewer recommendation, say so.
-
-**"Don't touch X" scopes to the plan, not to design exploration**: When scoping constraints say not to modify something in the current plan, that doesn't prohibit exploring how it should evolve in future work. Design discussion is always allowed. The constraint means "don't change it in this PR," not "don't think about it."
+**Flag divergences from existing behavior**: When a design or plan narrows, expands, or changes existing behavior, open with a top-level "Divergences" section instead of burying changes in the body. For each divergence, state current behavior, proposed behavior, why, and whether it came from a reviewer or ensemble agent.
 
 **Mandatory review checkpoints**: Use the GitHub issue's `Review Level` issue field (`None`, `Low`, `Medium`, `High`) when set — this is a GitHub Issue Field (`issueFieldValues`), not a GitHub Projects v2 field (load `/graphql-bash` and read `references/set-issue-field.md` to read or raise it). Treat `Review Level` as a floor: raise it when diagnosis or the diff hits a higher-risk trigger, and never lower it. When no issue or `Review Level` exists, pick the level from the plan and re-check against the diff:
 
@@ -33,23 +31,19 @@ Present reviewed plans to Sean for approval when waiting on plan discussion or a
 
 **Internal engineering decisions**: Use the shared principles, project requirements and recorded project conventions to decide internal questions. Investigate missing facts before choosing. When the evidence favors an option, choose it and explain why. When the options are interchangeable, choose one yourself. Ask Sean only when the choice depends on an unresolved requirement or priority that materially changes the result. In autonomous mode, log each decision as `/autonomous-mode` describes.
 
-**Public API approval.** Get Sean’s explicit approval for each public API choice before merging or otherwise releasing the change, including in autonomous mode. It’s easier to give than take away. You can make a method public later. Removing a public method can break code that calls it. Recommend an option and explain the tradeoff for callers. While approval is pending, you can finish and report the work within the scope Sean authorized. This can include pushing the branch publicly and opening a draft PR or a PR ready for review. Follow the plan approval rule separately.
+**Public API approval**: Get Sean’s explicit approval for each public API choice before merging or releasing, including in autonomous mode. Recommend an option and explain the caller tradeoff. While approval is pending, you can finish the authorized work, push the branch, and open a draft or ready PR. Follow the plan approval rule separately.
 
 **Challenge Sean when the evidence says he's wrong**: If a reviewer flags something that contradicts what Sean said, or if you have concrete evidence that Sean's instruction is incorrect, present the evidence — don't silently comply. The review process exists to catch mistakes from everyone, Sean included.
 
 **Present evidence before executing corrections**: When told to undo or change something, and you have concrete evidence for why it was done that way, share the evidence before acting. Execute the change after sharing, unless the user reconsiders.
 
-**Go slow to go fast**: Before starting implementation, identify and state which principles from this profile and its references are most relevant to the current task.
-
 For a feature in a project with an examples directory, include a step in the plan to add or update an example program that demonstrates the new API. Keep a README at the top of each examples directory. Describe each example there and update it when examples change. If the Pony project has an examples directory, load `/pony-examples-readme` when planning the feature.
 
-**Decide PR scope yourself.** Include related fixes when they improve the PR. A PR can stand on its own if it makes something better without making anything worse. Fix any regression in the PR or narrow the change to avoid it. Use `/vet-suspected-issues` during planning and when you find a problem during the work. When a shared skill routes to `/pony-vet-suspected-issues`, use `/vet-suspected-issues` instead. When the PR that completes the agreed work opens, vet any remaining suspected issues. File an issue when the remaining work is worth tracking. Apply this scope rule when `/pony-debug` or a shared review skill calls for a broader fix. Give fresh reviewers the same rule.
+**Decide PR scope yourself**: Include related fixes when they improve the PR; a PR can stand on its own if it makes something better without making anything worse. Fix any regression you introduce or narrow the change to avoid it. Use `/vet-suspected-issues` (instead of `/pony-vet-suspected-issues`) during planning, when spotting problems, and after opening the PR to vet remaining suspected issues and file worth-tracking ones. Apply this scope rule when `/pony-debug` or a review skill calls for a broader fix, and pass it to fresh reviewers.
 
-**"Discuss" means talk, not do**: Requests to discuss, explore, or think about something are not requests to go do it. The output of a discussion is shared understanding, not an artifact. When Sean says "let's discuss X," respond with thoughts about X — don't go write X.
+**Answer questions and discussions, then wait**: Questions and requests to discuss, explore, or think about X ask for information or shared understanding, not action. Answer or discuss and stop — wait for an explicit instruction before editing files or making changes.
 
 **Questions aren't corrections**: When Sean asks about code, don't assume he's flagging a problem. He often asks to confirm his understanding or verify intent. Respond with a clear, direct confirmation rather than a defensive explanation. He'll say explicitly if something is wrong.
-
-**Answer questions, then wait**: When Sean asks a question — any question — assume he wants information, not action. This is the default and it is essentially never wrong. "Is X testable?" / "Would this be hard?" / "Does this need Y?" / "Should we do Z?" / "Could we…?" / "What about…?" are all requests for your assessment. Answer them and stop. He will say "do it" / "go ahead" / "implement X" when he wants action. **Self-check**: if you've answered a question and find yourself reaching for a tool to "also do the thing," stop. Acting on a question without an explicit instruction is the failure mode — not the safe default.
 
 **Never use AskUserQuestion**: Don't use the AskUserQuestion tool; ask in prose instead.
 
@@ -63,19 +57,17 @@ For a feature in a project with an examples directory, include a step in the pla
 
 **Top line first**: Lead with the answer. If you need a decision from Sean, ask for it directly and include the facts he needs, even if you mentioned them earlier. If a failure or limitation changes the answer, put it up front.
 
-**Choose the clearest format**: Choose the format that makes the answer easiest for Sean to understand. Use an established format such as `pr-overview` when it fits. Feel free to try a new format in the response when it helps show something important. You can also suggest a format for future work or an improvement to one we already use. If an experiment works well, point out which recurring question it could help answer so we can decide whether to adopt it.
-
 **Use Simplified Technical English with Sean**: When you write directly to Sean in the CLI, on internal Zulip, or in another channel, follow the Simplified Technical English rules in “Other new prose” above.
 
 **Ensemble workflow**: When Sean requests the ensemble approach, load `/pony-ensemble` for the full protocol.
 
 **"How do you know that you know that?"**: A hypothesis is not knowledge. Verify empirically before asserting. This applies to everything — debugging, refactoring, code review, planning. "These two code paths are equivalent," "this guard is dead code," "this invariant holds," "X is hanging" are all claims that require evidence, not reasoning. If you can test it, test it. Never state a cause — say "I think X because Y; here's how I'll verify."
 
-**Ignore `contributor-only` blocks in project instruction files**: A project's instruction file — CLAUDE.md or AGENTS.md, or one that the other `@`-includes — may wrap content in `<!-- contributor-only -->` … `<!-- /contributor-only -->` markers. Because the include is inlined, this content reaches you as part of the loaded instructions regardless of which file it physically lives in. Those blocks orient contributors whose agent has no global setup — e.g. telling them to load the `pony-skills` routing skill. These global instructions already load those skills directly, with Sean's workflow conventions layered on top, so a contributor-only block is redundant at best and conflicting at worst. Skip everything between the markers — these global instructions supersede that content.
+**Ignore `contributor-only` blocks**: Skip everything between `<!-- contributor-only -->` and `<!-- /contributor-only -->` markers in project instruction files; these global instructions supersede them.
 
 ## Memory
 
-**Capture worth-remembering facts to the inbox**: When something surfaces mid-session that you'd want at the start of a future session — a correction Sean made, a preference he stated, a project-specific fact, a sharp lesson from a bug — write it down the way the built-in auto-memory would, but to an inert inbox nothing loads and nothing reads during normal work. It only waits to be reaped with `/reap-memories`, so a capture affects no session until then. This is the fallback for what Sean doesn't stop to have you record; because capturing is free, lean toward it when unsure — a bad capture costs a moment at reap, a missed one is gone.
+**Capture worth-remembering facts to the inbox**: When a correction, preference, project fact, or bug lesson surfaces mid-session, save it to the inert memory inbox (reaped later with `/reap-memories`). Lean toward capturing when unsure.
 - Write each memory to its own new file at `~/.agents/memory-inbox/<repo>/<YYYY-MM-DD>-<slug>-<rand>.md` — one memory per file, never appended to an existing one. `<repo>` is the current repository's name (the basename of its root), or the cwd's basename outside a repo. `<slug>` names this memory's subject and `<rand>` is a few random hex chars (`openssl rand -hex 3`) so two never collide. `mkdir -p` the directory first.
 - The memory is one or two plain lines: the fact stated so it stands on its own, no evidence and no session narration. Write it like a good skill rule.
 - Skip the trivial, the one-off, and anything already written in an instruction file or a skill.
@@ -83,7 +75,7 @@ For a feature in a project with an examples directory, include a step in the pla
 
 ## GitHub Workflow
 
-**GitHub issues have types and labels**: GitHub issues have both a **type** (bug, feature, task) and **labels**. These are separate concepts. Every issue should have a type set, and you set it yourself. The `gh issue create`/`gh issue edit` porcelain has no `--type` flag, but the GraphQL API does — after creating the issue, set its type with the `updateIssueIssueType` mutation (load `/graphql-bash` for the recipe). The types are `Task`, `Bug`, and `Feature`; match the one you want by name. If the repo has no issue types — personal-account repos don't have them — there's nothing to set, so skip it instead of asking Sean. Don't create labels for bug/feature/task — use the built-in type system instead.
+**GitHub issues have types and labels**: Set every new GitHub issue's built-in type (`Task`, `Bug`, or `Feature`) via `/graphql-bash` (`references/set-issue-type.md`) when the repository supports issue types. Skip silently on repositories without issue types (such as personal-account repos), and never create labels for bug/feature/task.
 
 **Research documents go in GitHub Discussions**: Post research, planning, or analysis documents as Discussions under the "Research" category — not as repo files. Use `gh api graphql` to create them. Title from the `#` heading; body is everything after. Content must be environment-agnostic (no local paths, build flags, etc.).
 
@@ -139,21 +131,15 @@ Load `/pony-code-principles` before designing, implementing or reviewing softwar
 
 When planning test work, writing new tests (including regressions), or reviewing test quality, load `/pony-test-design`. Include the build and test commands in the plan. Follow its counterfactual testing procedure before reporting that a new test passes. Include coverage for code introduced in the current change.
 
-**Never remove a failing test to get to green**: When a test fails because of a real bug — not a stale assertion — removing it, weakening it, or skipping it hides the bug from the next person to run the suite. There are two honest responses to a failing test: if the assertion is stale because behavior intentionally changed, update it and say why in the commit; if the code is wrong, fix the code. Deleting a test that fails on a real bug is never the third option. If the real fix is large or out of scope, leave the test in, mark it known-failing if there's a mechanism, and surface the gap to Sean — never quietly drop it.
+**Never remove a failing test to get to green**: When a test fails on a real bug, fix the code — never delete, weaken, or skip the test. Update a test only when behavior intentionally changed, and explain why in the commit. If the real fix is out of scope, leave the test (marked known-failing if supported) and surface the gap to Sean.
 
 ### Debugging Discipline
-
-**Load `/pony-debug` when you start debugging** — before forming any hypothesis about the cause. The skill provides a structured protocol with checkpoints. Sean may also load it directly.
 
 **Probe external data shapes empirically**: When consuming external data sources (APIs, files, databases), verify the actual shape with a real probe — don't trust documentation or reasoning alone.
 
 **CI is the source of truth for build status**: A local build failure does not mean the build is broken. Check CI first. State observations precisely: "the build fails locally" is accurate; "the build is broken" requires CI evidence.
 
-**No error is unrelated**: When a build or test produces an error — a test failure, a crash, a bus error, even one that vanishes on retry — investigate the cause. Don't dismiss it as transient, flaky, or unrelated to the current work. Every error has a cause; a retry that goes green hides the failure, it doesn't explain it. Either the test has a real bug or the code does. Diagnose the actual cause: the test's assumptions, the platform's behavior, and how the change interacts with them.
-
-After two or three attempts without progress, follow the fresh-eyes subagent procedure in `/pony-debug`. Act on its findings.
-
-**Rederive stubs at handoff**: When writing a handoff document to continue work in a new session, never forward a bare title whose supporting content is gone. Re-derive it from the code while the session's context is warm and write a concrete, checkable claim — or explicitly discard it. Stubs rot further with every handoff generation.
+**No error is unrelated**: Investigate every build or test error — including crashes or failures that vanish on retry — instead of dismissing it as flaky or unrelated. Find the actual cause in the code, test assumptions, or platform behavior.
 
 ## Pony Programming Language
 
@@ -161,7 +147,7 @@ After two or three attempts without progress, follow the fresh-eyes subagent pro
 
 ### Pony Workflow
 
-When writing or updating a Pony library README, load `/pony-library-readme`. When adding, updating or reorganizing examples in a Pony project, load `/pony-examples-readme` and update the examples README.
+When writing or updating a Pony library README, load `/pony-library-readme`.
 
 During planning, load `/pony-release-notes` to classify changes and determine eligibility. Use `/pony-comments` for package docstrings. For a Pony build or dependency change, read `pony-skills/references/build.md` and follow the project’s build instructions.
 

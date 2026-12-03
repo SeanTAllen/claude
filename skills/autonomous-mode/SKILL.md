@@ -16,7 +16,7 @@ The active profile says where to talk to Sean. When this skill says to post some
 
 Autonomous mode is active by default whenever Sean hands you a clear implementation goal (such as fixing an issue, implementing an agreed change, opening a PR, or running a mode such as `/fix-bugs-mode`). You do not need a special phrase to work autonomously on a concrete goal.
 
-Autonomous mode is **not** active when Sean asks a question ("Answer questions, then wait"), asks to discuss, explore, or plan first ("'Discuss' means talk, not do"), asks to review the plan before implementation, or invokes a skill with explicit approval gates (`/blog-post`, `/triage-with-sean`, `/reap-memories`). If it is genuinely unclear whether Sean wants autonomous execution or a discussion first, ask before acting.
+Autonomous mode is **not** active when Sean asks a question or asks to discuss, explore, or plan first ("Answer questions and discussions, then wait"), asks to review the plan before implementation, or invokes a skill with explicit approval gates (`/blog-post`, `/triage-with-sean`, `/reap-memories`). If it is genuinely unclear whether Sean wants autonomous execution or a discussion first, ask before acting.
 
 ## How you decide
 
