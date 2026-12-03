@@ -20,7 +20,7 @@ Give estimates of time, cost, or progress only when you can explain their basis.
 
 **"Don't touch X" scopes to the plan, not to design exploration**: When scoping constraints say not to modify something in the current plan, that doesn't prohibit exploring how it should evolve in future work. Design discussion is always allowed. The constraint means "don't change it in this PR," not "don't think about it."
 
-**Mandatory review checkpoints**: Use the GitHub issue's `Review Level` field (`None`, `Low`, `Medium`, `High`) when set (load `/graphql-bash` to read or raise it). Treat `Review Level` as a floor: raise it when diagnosis or the diff hits a higher-risk trigger, and never lower it. When no issue or `Review Level` exists, pick the level from the plan and re-check against the diff:
+**Mandatory review checkpoints**: Use the GitHub issue's `Review Level` issue field (`None`, `Low`, `Medium`, `High`) when set — this is a GitHub Issue Field (`issueFieldValues`), not a GitHub Projects v2 field (load `/graphql-bash` and read `references/set-issue-field.md` to read or raise it). Treat `Review Level` as a floor: raise it when diagnosis or the diff hits a higher-risk trigger, and never lower it. When no issue or `Review Level` exists, pick the level from the plan and re-check against the diff:
 
 - **`None`**: Truly trivial change (typo, comment tweak, one-line config or link fix, zero behavior change) or set by Sean. Skip plan review and pre-PR review; run self-review, lint, tests, and CI.
 - **`Low`**: Small, local, low-risk change. Run automated plan `/principle-review` and pre-PR `/principle-review` until each returns clean. Skip `/pony-code-review` and `/pony-docs-review`.

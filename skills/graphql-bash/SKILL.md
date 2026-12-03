@@ -24,4 +24,4 @@ Clean up temp files after use.
 For longer task-specific procedures, read the matching file in `references/`:
 
 - Set a GitHub issue's type after creating it: `references/set-issue-type.md`.
-- Read or set a single-select GitHub issue field (such as `Review Level`): `references/set-issue-field.md`.
+- Read or set a single-select GitHub Issue Field (such as `Review Level` or `Priority` — these are Issue Fields, not GitHub Projects v2 fields): `references/set-issue-field.md`.
