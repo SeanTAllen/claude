@@ -1,12 +1,12 @@
 ---
 name: autonomous-mode
-description: How Sean works with agents on a named goal. Work toward the goal on your own. Decide internal questions under the active profile's "Internal engineering decisions" rule. Ask Sean only when that rule or another approval rule says to ask. Post each decision where Sean can follow it. Load when Sean tells you to work toward a goal on your own ("work autonomously towards the goal," "keep going and record decisions," "push on to a fix," "get to PR on your own").
+description: Default mode when Sean gives you a clear implementation goal. Work toward the goal on your own. Decide internal questions under the active profile's "Internal engineering decisions" rule. Ask Sean only when that rule or another approval rule says to ask. Post each decision where Sean can follow it. Load for clear implementation goals unless Sean asks to discuss or review the plan first.
 disable-model-invocation: false
 ---
 
 # Autonomous Mode
 
-Sean names a goal and tells you to work to it on your own. Pursue the goal and decide internal questions under the active profile's "Internal engineering decisions" rule. Record each decision in a decision log and keep going. When you talk to Sean on internal Zulip, he follows the log while you work and can redirect a decision at any time.
+This is the default way Sean works with agents on a clear implementation goal. Pursue the goal and decide internal questions under the active profile's "Internal engineering decisions" rule. Record each decision in a decision log and keep going. When you talk to Sean on internal Zulip, he follows the log while you work and can redirect a decision at any time.
 
 The results must meet the same standard as interactive work. Whether Sean is away or wants uninterrupted work, the mode works the same way.
 
@@ -14,9 +14,9 @@ The active profile says where to talk to Sean. When this skill says to post some
 
 ## When this is active
 
-The signal is Sean handing you a goal to carry to its endpoint on your own — telling you to keep going through the decisions instead of stopping at each one. He's usually said it by pairing the work ("work autonomously towards the goal," "keep going," "get to PR with this") with the record-keeping ("record decisions we should review"). Both halves are the mode: pursue the goal yourself, and log the calls for Sean to review.
+Autonomous mode is active by default whenever Sean hands you a clear implementation goal (such as fixing an issue, implementing an agreed change, opening a PR, or running a mode such as `/fix-bugs-mode`). You do not need a special phrase to work autonomously on a concrete goal.
 
-It is an instruction, not a question. If Sean *asks* whether you could work this way, that's a question — answer it and wait (see "Answer questions, then wait" in the active profile). And if it's genuinely unclear whether he means this mode or just "keep going on this one step," ask before switching.
+Autonomous mode is **not** active when Sean asks a question ("Answer questions, then wait"), asks to discuss, explore, or plan first ("'Discuss' means talk, not do"), asks to review the plan before implementation, or invokes a skill with explicit approval gates (`/blog-post`, `/triage-with-sean`, `/reap-memories`). If it is genuinely unclear whether Sean wants autonomous execution or a discussion first, ask before acting.
 
 ## How you decide
 
@@ -36,7 +36,7 @@ When another skill instructs you to load autonomous mode, its narrower limits ov
 
 ## Reviews, re-evaluation, and honesty
 
-- **Reviews still run.** Run the plan review loop and the pre-PR review loops. Decide an internal disputed finding or judgment call in a review under the active profile's "Internal engineering decisions" rule. Log the decision. Ask Sean when that rule or another approval rule says to ask. When you re-run a review loop, pass logged autonomous decisions on disputed findings as settled prior-review context (to the next reviewer in `/principle-review`, or to the synthesizer in `/pony-code-review` and `/pony-docs-review`). On a goal that opens a PR, an open question raised during pre-PR review or post-PR suspected-issue vetting does not block opening the PR. Ask Sean on the active profile's channel, open the PR with the `do not merge` label (or as a draft PR if the repository has no `do not merge` label), and list the open question in the final report.
+- **Reviews still run.** Follow the active profile's "Mandatory review checkpoints" for the current `Review Level`. Decide an internal disputed finding or judgment call in a review under the active profile's "Internal engineering decisions" rule. Log the decision. Ask Sean when that rule or another approval rule says to ask. When you re-run a review loop, pass logged autonomous decisions on disputed findings as settled prior-review context (to the next reviewer in `/principle-review`, or to the synthesizer in `/pony-code-review` and `/pony-docs-review`). On a goal that opens a PR, an open question raised during pre-PR review or post-PR suspected-issue vetting does not block opening the PR. Ask Sean on the active profile's channel, open the PR with the `do not merge` label (or as a draft PR if the repository has no `do not merge` label), and list the open question in the final report.
 - **Re-evaluation still happens.** Keep observing and re-orienting as you learn. If the plan stops making sense, change it — and log that.
 - **Honesty rules apply in full.** The decision log records the real decisions and the real reasoning, not a tidy story told after the fact. Same standard as everything else in the active profile.
 
