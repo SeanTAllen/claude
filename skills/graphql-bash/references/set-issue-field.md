@@ -12,6 +12,15 @@ gh api graphql \
 ```
 If the field is unset or the repository does not define it, this returns nothing.
 
+## List open issues with their single-select field values
+
+Use `--paginate` with `$endCursor: String` to scan open issues across all pages in one command:
+```
+gh api graphql --paginate \
+  -f query='query($endCursor: String) { repository(owner: "OWNER", name: "REPO") { issues(states: OPEN, first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { id number title createdAt updatedAt issueFieldValues(first: 20) { nodes { ... on IssueFieldSingleSelectValue { field { ... on IssueFieldSingleSelect { name } } name } } } } } } }' \
+  --jq '.data.repository.issues.nodes[] | {id, number, title, createdAt, updatedAt, fields: ([.issueFieldValues.nodes[]? | select(.field) | {key: .field.name, value: .name}] | from_entries)}'
+```
+
 ## Set or update a single-select field value on an issue
 
 1. Resolve the field node ID and option node ID by name. Query the repository (works for both organization and personal-account repositories that define issue fields). Swap `Review Level` and `High` for the field and option you want:
