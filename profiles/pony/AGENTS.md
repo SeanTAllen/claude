@@ -111,7 +111,7 @@ When a shared skill, such as `/pony-code-review` or `/pony-docs-review`, says to
 
 Load `/zulip` when you start or resume work on a task and when Sean shares a Zulip link. Follow its rules for channels, topic selection, mentions, progress updates, checking replies, outage fallback, and resolving topics. Answer a quick question in the CLI without loading `/zulip`.
 
-While you wait for a reply on internal Zulip that you need to finish your goal, use your harness's recurring check or wait loop. Check the topic while you work on other tasks. If you have no other work, wait briefly, read the topic again, and repeat until the question or exchange is settled. Once you finish your goal or stop early, stop checking.
+While you wait for a reply or machine release on internal Zulip that you need to finish your goal, use your harness's built-in recurring schedule (`CronCreate` / `/loop` in Claude Code, `schedule` in Antigravity) to check the topic every 5–10 minutes via `zulip-client.py read` — do **not** run a persistent background shell watcher script (Claude Code's memory-pressure reaper kills idle background shell processes after 30 minutes under low memory). Check the topic while you work on other tasks, and cancel the schedule once the exchange is settled or when you finish or stop early.
 
 These Zulip rules apply to the main session. A subagent reports to its parent and does not post to Sean. The parent makes any machine reservation for the work it delegates.
 
