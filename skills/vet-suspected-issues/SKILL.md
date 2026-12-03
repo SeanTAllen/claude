@@ -43,21 +43,21 @@ Before you write code and when you get new evidence, check what each PR improves
 
 When the PR that completes the work opens, return to the list and vet each remaining suspected issue. Use what you learn to reconsider whether the fix belongs in this PR. Address any regression the PR caused and any agreed deliverable it missed.
 
-Lock down each suspected issue. Default to the lightweight path; escalate when one is bigger than it looked.
+Lock down each suspected issue. Default to direct verification; escalate when one is bigger or more subtle than it looked.
 
-1. **Establish that it is real.** Spawn a fresh-context subagent. Give it the suspected issue — the observation, the location, your hypothesis — and have it read the actual code and judge from evidence, not argument ("How do you know that you know that?"). For a behavioral bug that means reproducing it: load `/pony-debug` and work the protocol until the failure happens in front of you. Outcomes:
-   - **Confirmed** — if you can already tell the remaining work is not worth tracking, record why and stop here for this finding. Otherwise, investigate its cause and reach.
+1. **Verify from evidence.** Read the actual code and judge from evidence, not argument ("How do you know that you know that?"). For a behavioral bug, reproduce the failure when you can (or verify the code path directly and note what you did not run). Spawn a fresh-context subagent only when the claim is subtle or contested. Outcomes:
+   - **Confirmed** — if you can already tell the remaining work is not worth tracking, record why and stop here for this finding. Otherwise, check its cause and reach.
    - **Not a problem** — discard it and record why. This is a real outcome, not a failure. It is the wrong issue caught before it ships.
    - **Needs more information** — dig until you can confirm or discard.
-2. **Debug it.** Carry on through `/pony-debug`, as far as the fix, without writing one. That gives you the cause and every place it reaches. A premature issue describes one symptom; this is what finds the whole shape, and it is what stops issues from missing points.
+2. **Establish cause and reach.** Trace the cause and check where else it applies so the issue does not describe only one symptom. Load `/pony-debug` when the cause or reach is not clear from direct inspection or reproduction.
 3. **Decide whether to file.** If the remaining work is worth tracking, search the existing issues. If an issue covers it, record its number and stop here. Draft a new issue only for work that still needs one. Record why if you decide to leave a finding unfiled.
 4. **Draft the issue** under the existing conventions in the active profile and the project. Follow [Commits, issues and pull requests](../git-workflow/references/github.md) and the active profile's "Writing attributed to Sean" rule for the issue body. Load `/how-to-write` for long issues (more than 5 prose paragraphs or needing a narrative arc).
-5. **Review the draft on two axes.**
-   - **Correctness and completeness** — a fresh-context reviewer checks that the claim holds, the scope is right, and nothing is missing. This is the direct fix for issues that miss points.
-   - **Voice and craft** — check the draft against `/seans-voice` (or the project's voice). When writing in Sean's voice, run `/review-for-seans-voice` if the issue exceeds the paragraph threshold in that skill; for another project voice, review the draft against the project's rules, references, and review instructions. Check the issue's structure and any project issue conventions. Run the applicable checks in [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent).
+5. **Review the draft before filing.**
+   - **Correctness and completeness** — self-check that the claim holds, the scope is right, and nothing is missing. Spawn a fresh-context reviewer only for complex or high-stakes issues.
+   - **Voice and craft** — check the draft against `/seans-voice` (or the project's voice) and project issue conventions. When writing in Sean's voice, run `/review-for-seans-voice` only if the issue exceeds the paragraph threshold in that skill; for another project voice, review against the project's rules, references, and review instructions.
 6. **File it.** When the profile or project calls for an issue type and the repository supports types, use `/graphql-bash` to set it.
 
-**Escalate** from the lightweight path to a heavier ensemble review when a suspected issue turns out to be a pattern across the codebase or a design problem rather than a single bug — `/pony-code-review` for code, `/pony-software-design` for a design problem.
+**Escalate** to a heavier ensemble review when a suspected issue turns out to be a pattern across the codebase or a design problem rather than a single bug — `/pony-code-review` for code, `/pony-software-design` for a design problem.
 
 If vetting a suspected issue surfaces a question that needs a decision — a design call, an ambiguous tradeoff — the finding stops being a suspected issue. Outside autonomous mode, park the question instead of forcing it into an issue. In autonomous mode, decide an internal question under the active profile's "Internal engineering decisions" rule and log the decision. Ask Sean when that rule or another approval rule says to ask.
 
