@@ -19,8 +19,8 @@ Sean says "conduct a principle review" to a Claude with repo access:
 
 ## Automated Mode
 
-The writer session spawns a reviewer Task subagent:
-1. Use Task with subagent_type="general-purpose" and model="opus". The reviewer must start with fresh context — do not use an agent type that inherits the writer's conversation history.
+The writer session spawns a fresh-context reviewer subagent:
+1. Spawn a fresh-context subagent using your most capable available model. Do not use an agent type that inherits the writer's conversation history.
 2. The prompt must include:
    - Instructions for the fresh reviewer to read the active profile, the project instructions, `pony-code-principles/SKILL.md` and all required references before evaluating the work. Include the resolved paths to the skill file and its required references, including those selected by the profile.
    - The sources to review (branch name, base branch, design doc location — discussion URL or issue URL).
