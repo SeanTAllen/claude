@@ -19,7 +19,7 @@ Read the repository's open issues across all pages. Include issues whose reports
 
 If a fix requires a public API change, take the issue only if the issue and any decisions it links to specify the interface and its behavior in enough detail to implement and verify the fix. If a public API choice remains open, leave the issue for [triage with Sean](../triage-with-sean/SKILL.md) and continue with the queue. A fix that restores documented behavior through the existing public API remains eligible.
 
-Among the bugs you can fix with the available evidence, prefer those that need the fewest decisions from Sean.
+Among the eligible, non-interfering bugs you can fix with the available evidence, prefer higher `Priority` first (read each issue's `Priority` field via `/graphql-bash`: `Urgent` > `High` > `Medium` > `Low` > unset). Within the same priority, prefer bugs that need the fewest decisions from Sean.
 
 Refresh the issue, PRs and reservations before claiming. Follow the Zulip issue reservation procedure and check again after posting. Once you confirm the reservation, follow the [GitHub assignment procedure](../git-workflow/SKILL.md#assign-an-issue-when-you-take-a-bug-fix) before starting diagnosis. During diagnosis, compare the actual cause and fix with other active work. If you discover overlap, coordinate with the other owner before continuing.
 
