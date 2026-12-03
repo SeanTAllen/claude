@@ -18,15 +18,14 @@ If both are missing, ask for both in one question and wait for Sean's answer. Fi
 
 For daily cron runs, use a **48-hour (`last 2 days`) overlap window**. Because this skill skips issues that already have `Priority` set, the overlap guarantees a missed or delayed run leaves no gap.
 
-## Fetch open issues and resolve field IDs
+## Fetch open issues and check fields
 
-Load `/graphql-bash` and follow [set-issue-field.md](../graphql-bash/references/set-issue-field.md). `Priority` is a GitHub **Issue Field** (`issueFieldValues` / `repository.issueFields`), not a GitHub Projects v2 field (`projectsV2`).
+Use [issue-field.py](../graphql-bash/issue-field.py) (`~/.claude/skills/graphql-bash/issue-field.py` or `~/.agents/skills/graphql-bash/issue-field.py`). `Priority` is a GitHub **Issue Field**, not a GitHub Projects v2 field (`projectsV2`). Do not hand-write GraphQL.
 
-1. Fetch open issues across all pages with their `id`, `number`, `title`, `createdAt`, `updatedAt`, and `issueFieldValues`:
-   - For an organization, use the `search` query (`org:ORG is:issue is:open archived:false ...`) from `set-issue-field.md`. If `issueCount` exceeds 900, split the date range or iterate non-archived repositories.
-   - For a single repository, use the paginated `repository.issues` query.
-2. Filter to the requested time period, and skip issues that already have `Priority` set unless Sean explicitly asks to re-classify existing values.
-3. For each repository that has candidate issues, query `repository.issueFields` once to resolve the `Priority` field node ID and option node IDs (`Urgent`, `High`, `Medium`, `Low`). If a repository does not define `Priority`, skip its issues and note that in the report.
+1. List unset open issues for the requested time period (omit `--unset` only if Sean explicitly asks to re-classify existing values; use `--updated-since` if Sean specifies `updated`):
+   - Organization: `python3 ~/.claude/skills/graphql-bash/issue-field.py list-org ORG --field "Priority" --unset --since YYYY-MM-DD` (if it warns that GitHub Search matched > 900 issues, split the date range or run `list` per repository).
+   - Single repository: `python3 ~/.claude/skills/graphql-bash/issue-field.py list OWNER/REPO --field "Priority" --unset --since YYYY-MM-DD` (omit `--since` for `all`).
+2. For each repository with candidate issues, verify `Priority` is defined with `issue-field.py options OWNER/REPO "Priority"`. If a repository does not define `Priority`, skip its issues and note that in the report.
 
 ## Classify each issue
 
@@ -41,7 +40,13 @@ Classify by severity and breadth of impact on users so the highest-impact issues
 
 ## Apply and report
 
-Set `Priority` directly on each classified issue using `setIssueFieldValue` from `/graphql-bash` (`references/set-issue-field.md`) with a short `rationale` (at most 280 characters) explaining the user impact. Verify each mutation echoes the expected option name. Clean up any temporary `.graphql` file when done.
+Set `Priority` directly on each classified issue with:
+
+```sh
+python3 ~/.claude/skills/graphql-bash/issue-field.py set OWNER/REPO NUMBER "Priority" LEVEL --rationale "Short reason (<= 280 chars)"
+```
+
+`issue-field.py` verifies the mutation echoes the expected option name and exits non-zero on failure.
 
 ### Reporting on Zulip
 
