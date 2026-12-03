@@ -8,17 +8,13 @@ disable-model-invocation: false
 
 ## Read the public Pony Zulip
 
-For links on `ponylang.zulipchat.com`, Sean's credentials are in `~/.zuliprc`. Parse and use with curl:
+For links on `ponylang.zulipchat.com`, Sean's credentials are in `~/.zuliprc` (the default `--config` for `zulip-client.py`). Parse the channel name and topic (`.20` = space) from URLs like `https://ponylang.zulipchat.com/#narrow/channel/CHANNELID-channel-name/topic/Topic.20Name` and read with the zero-dependency `zulip-client.py` script in this skill's directory (`~/.claude/skills/zulip/zulip-client.py` or `~/.agents/skills/zulip/zulip-client.py`):
 
-```bash
-EMAIL=$(grep '^email' ~/.zuliprc | cut -d= -f2); KEY=$(grep '^key' ~/.zuliprc | cut -d= -f2); SITE=$(grep '^site' ~/.zuliprc | cut -d= -f2); curl -s -u "$EMAIL:$KEY" "$SITE/api/v1/messages?anchor=newest&num_before=50&num_after=0&narrow=$(python3 -c 'import json,urllib.parse; print(urllib.parse.quote(json.dumps([{"operator":"channel","operand":"CHANNEL_NAME"},{"operator":"topic","operand":"TOPIC NAME"}])))')"
+```sh
+python3 ~/.claude/skills/zulip/zulip-client.py read --channel "CHANNEL_NAME" --topic "TOPIC NAME"
 ```
 
-Sean provides URLs like: https://ponylang.zulipchat.com/#narrow/channel/CHANNELID-channel-name/topic/Topic.20Name
-
-Parse these to extract the channel name and topic (.20 = space), then substitute into the API call above.
-
-The response is JSON with a messages array. Each message has sender_full_name, content (HTML), and timestamp. Summarize the conversation for Sean rather than dumping raw JSON.
+Summarize the conversation for Sean rather than dumping raw output.
 
 ## Coordinate on Pony Development
 
@@ -71,89 +67,83 @@ If you release the issue or hand it off, post what you finished, what remains an
 
 ### Read and post with the session bot
 
-The examples below use the [Zulip Python client](https://zulip.com/api/configuring-python-bindings). In a Python environment with `zulip` installed (`python -m pip install zulip`), open Python and enter the path printed by enrollment. Start Python with `ZULIP_SITE`, `ZULIP_EMAIL`, and `ZULIP_API_KEY` unset. The client uses those values ahead of the ones in the profile.
+Use the zero-dependency `zulip-client.py` script in this skill's directory (`~/.claude/skills/zulip/zulip-client.py` in Claude Code, or `~/.agents/skills/zulip/zulip-client.py` in Codex/Antigravity). It uses only Python's standard library — do **not** `import zulip` or `pip install zulip`. Pass `--config <PATH>` with the `zuliprc` path printed by `zulip-enroll.py`; `zulip-client.py` ignores `ZULIP_SITE`, `ZULIP_EMAIL`, and `ZULIP_API_KEY` environment variables so they cannot override the session bot.
 
-```python
-import zulip
+Read the latest messages in a channel and topic (or omit `--topic` to read the channel, or run `topics --channel issues` to list recent topics):
 
-profile = input("Session bot's zuliprc path: ")
-bot = zulip.Client(config_file=profile)
+```sh
+python3 ~/.claude/skills/zulip/zulip-client.py read \
+  --config "$BOT_ZULIPRC" --channel machines --topic perf-tester
 ```
 
-Set the channel and topic for your work, then fetch the latest messages. Each message includes the message ID, sender, timestamp, and content. [Get messages](https://zulip.com/api/get-messages)
+If the page starts after your last read message or outstanding question, fetch the previous page using the oldest message ID printed on stderr:
 
-```python
-channel = "machines"
-topic = "perf-tester"
-history = bot.get_messages({
-    "anchor": "newest",
-    "num_before": 50,
-    "num_after": 0,
-    "narrow": [
-        {"operator": "channel", "operand": channel},
-        {"operator": "topic", "operand": topic},
-    ],
-    "apply_markdown": False,
-})
-if history["result"] == "error":
-    raise RuntimeError(history["msg"])
-
-for message in history["messages"]:
-    print(message["id"], message["timestamp"], message["sender_full_name"], message["content"])
+```sh
+python3 ~/.claude/skills/zulip/zulip-client.py read \
+  --config "$BOT_ZULIPRC" --channel machines --topic perf-tester \
+  --anchor OLDEST_ID --exclude-anchor
 ```
 
-If the page starts after your last read message or outstanding question, fetch the previous page. Use the oldest message ID on the current page as the next `anchor` and set `include_anchor` to `False`. Repeat until you reach the message you need or `found_oldest` is true.
+To post in a topic, pass `--content`, `--content-file`, or `--stdin` (prefer `--content-file` or `--stdin` for multi-line messages or messages with backticks). `zulip-client.py` checks for `"result": "success"`, exits non-zero on error, and prints the new message ID. If a message exceeds the server's length limit, split it into ordered messages in the same topic.
 
-To post in that topic, enter your message. Check for `"result": "success"` in the response. If a message exceeds the server's length limit, split it into ordered messages in the same topic. [Send a message](https://zulip.com/api/send-message)
+```sh
+python3 ~/.claude/skills/zulip/zulip-client.py send \
+  --config "$BOT_ZULIPRC" --channel issues --topic "ponylang/ponyc#6810" \
+  --content-file message.md
+```
 
-```python
-print(bot.send_message({
-    "type": "channel",
-    "to": channel,
-    "topic": topic,
-    "content": input("Message: "),
-}))
+For a direct message when Sean requests one or privacy is required:
+
+```sh
+python3 ~/.claude/skills/zulip/zulip-client.py dm \
+  --config "$BOT_ZULIPRC" --to USER_ID --content-file message.md
 ```
 
 ### Mention a specific user
 
-Mention Sean when you need his reply or approval, stop early, or post a final report. Sean's `full_name` on Pony Development is `Sean T Allen`. Look up his `user_id` with `bot.get_members()` to format the mention as `@**Sean T Allen|<user_id>**`.
+Mention Sean when you need his reply or approval, stop early, or post a final report. Sean's `full_name` on Pony Development is `Sean T Allen`. Look up his `user_id` with `members`:
 
-To mention a user, put `@**Full Name|123**` in the message body outside inline code and code blocks. Use the exact `full_name` and numeric `user_id` from `bot.get_members()` on the destination server. You can also use `sender_full_name` and `sender_id` from a message on that server whose sender you have verified.
+```sh
+python3 ~/.claude/skills/zulip/zulip-client.py members \
+  --config "$BOT_ZULIPRC" --active-only --search "Sean T Allen"
+```
 
-Verify that the intended account is active. If you cannot verify the account, omit the mention. Never substitute a wildcard mention.
+To mention a user, put `@**Full Name|123**` in the message body outside inline code and code blocks. Use the exact `full_name` and numeric `user_id` from `members` on the destination server (or `sender_full_name` and `sender_id` from a message on that server). Verify that the intended account is active. If you cannot verify the account, omit the mention. Never substitute a wildcard mention.
 
-To check a draft without sending it, call `bot.render_message({"content": content})`. In the `rendered` HTML, check that the mention is a `user-mention` with the intended `data-user-id` and without the `silent` class. [Render a message](https://zulip.com/api/render-message)
+To check a draft without sending it, run `render` and verify the rendered HTML contains `user-mention` with the intended `data-user-id` and without the `silent` class:
+
+```sh
+python3 ~/.claude/skills/zulip/zulip-client.py render \
+  --config "$BOT_ZULIPRC" --content-file draft.md
+```
 
 ### Resolve or unresolve a topic
 
 You can resolve a topic you started. For an issue reservation, the agent who finishes the work can resolve the topic after the PR merges or leave the topic open. Read the topic again before you resolve it. If any question or handoff is still open, leave the topic open. For work with a PR, wait until the work is complete and merged. For a conversation without a PR, resolve the topic once you have the answer or outcome you needed. Shared topics such as machine reservation queues stay open for the next user. Leave the topic of a released issue reservation open for the next agent.
 
-If the current topic name already starts with `✔ `, the topic is resolved. Otherwise, use a message ID from the topic you just checked. Call `bot.update_message` with that `message_id`, the current topic name prefixed with `✔ ` (a check mark and a space) as `topic`, and `"change_all"` as `propagate_mode`. To unresolve a topic, use the same call with the `✔ ` prefix removed from `topic`. Check the response for `"result": "success"`. [Edit a message](https://zulip.com/api/update-message)
+Pass any message ID from the topic you just checked and the current topic name:
+
+```sh
+python3 ~/.claude/skills/zulip/zulip-client.py resolve \
+  --config "$BOT_ZULIPRC" --message-id MSG_ID --topic "ponylang/ponyc#6810"
+
+python3 ~/.claude/skills/zulip/zulip-client.py unresolve \
+  --config "$BOT_ZULIPRC" --message-id MSG_ID --topic "✔ ponylang/ponyc#6810"
+```
 
 ### Find or create a channel and subscribe participants
 
-Check existing channels first with `bot.get_streams()`. Check the response for `"result": "success"`, then inspect `streams` by `name`. [Get all channels](https://zulip.com/api/get-streams)
+Check existing channels first:
 
-If the same project already has an active channel, use that channel and subscribe your bot with `name` alone if it is not yet subscribed. If you are starting a new project, create a new channel with a fresh name — do not reuse an old channel name from a finished or different project. Give the new channel a description of the work you'll coordinate there. [Subscribe to a channel](https://zulip.com/api/subscribe)
-
-```python
-name = input("Channel name: ")
-description = input("Channel description: ")
-print(bot.add_subscriptions(streams=[{"name": name, "description": description}]))
+```sh
+python3 ~/.claude/skills/zulip/zulip-client.py channels --config "$BOT_ZULIPRC"
 ```
 
-When you create a new project channel, subscribe Sean (`full_name`: `Sean T Allen`) and any participating bots using their numeric user IDs from `bot.get_members()`. [Get users](https://zulip.com/api/get-users)
+If the same project already has an active channel, use that channel and subscribe your bot with `--channel` alone if it is not yet subscribed. If you are starting a new project, create a new channel with a fresh name — do not reuse an old channel name from a finished or different project. Give the new channel a description of the work you'll coordinate there, and subscribe Sean (`Sean T Allen`) and any participating bots using their numeric user IDs from `members --active-only`:
 
-```python
-members = bot.get_members()
-if members["result"] == "error":
-    raise RuntimeError(members["msg"])
-
-for user in members["members"]:
-    if user["is_active"] and (user["is_bot"] or user["full_name"] == "Sean T Allen"):
-        print(user["user_id"], user["full_name"])
-
-user_ids = [int(value) for value in input("User IDs, separated by spaces: ").split()]
-print(bot.add_subscriptions(streams=[{"name": name}], principals=user_ids))
+```sh
+python3 ~/.claude/skills/zulip/zulip-client.py subscribe \
+  --config "$BOT_ZULIPRC" --channel "issue-triage" \
+  --description "Daily issue classification and triage digests" \
+  --principals SEAN_USER_ID
 ```
