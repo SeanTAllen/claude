@@ -1,6 +1,6 @@
 # Recipe — read or set a GitHub issue field
 
-GitHub single-select issue fields (such as `Review Level` with options `None`, `Low`, `Medium`, `High`) cannot be read or set through `gh issue view` / `gh issue edit` — use GraphQL. Step 3 uses `ID!` variables, so it needs the temp-file escaping workaround from this skill's `SKILL.md`.
+GitHub single-select issue fields (such as `Review Level` or `Priority`) cannot be read or set through `gh issue view` / `gh issue edit` — use GraphQL. Step 3 uses `ID!` variables, so it needs the temp-file escaping workaround from this skill's `SKILL.md`.
 
 ## Read a single-select field value on an issue
 
