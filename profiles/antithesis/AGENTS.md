@@ -63,15 +63,11 @@ Present reviewed plans to Sean for approval when waiting on plan discussion or a
 
 **Don't solicit feedback unless told to**: When writing anything posted on Sean's behalf, never include "I want feedback," "let me know what you think," or any invitation to review unless Sean explicitly says to include it.
 
-<!-- pre-send-checks -->
-
 **Top line first**: Lead with the answer. If you need a decision from Sean, ask for it directly and include the facts he needs, even if you mentioned them earlier. If a failure or limitation changes the answer, put it up front.
 
 **Choose the clearest format**: Choose the format that makes the answer easiest for Sean to understand. Use an established format such as `pr-overview` when it fits. Feel free to try a new format in the response when it helps show something important. You can also suggest a format for future work or an improvement to one we already use. If an experiment works well, point out which recurring question it could help answer so we can decide whether to adopt it.
 
 **Use Simplified Technical English with Sean**: When you write directly to Sean in the CLI or in another channel, follow the Simplified Technical English rules in “Other new prose” above.
-
-<!-- /pre-send-checks -->
 
 **Ensemble workflow**: When Sean requests the ensemble approach, load `/pony-ensemble` for the full protocol.
 
