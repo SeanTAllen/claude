@@ -95,4 +95,4 @@ To add a new environment, create a file in `environments/` and add a detection r
 
 Claude Code context-injection hooks live in `claude/hooks/`. Currently:
 
-- `session-init.py` — Injects platform-specific environment config on all session starts, and re-injects the global instruction file after context compaction. It also runs on every prompt to name the checks to run against a draft reply, reading their names from the `pre-send-checks` block in the instruction file so it can never name a check that isn't there.
+- `session-init.py` — Injects platform-specific environment config on all session starts.

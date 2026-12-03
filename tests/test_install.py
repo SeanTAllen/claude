@@ -703,11 +703,6 @@ runpy.run_path("install.py", run_name="__main__")
         write(self.repo / "skills/one/SKILL.md", b"unstaged edit to tracked skill")
         for profile in ("pony", "antithesis"):
             with self.subTest(profile=profile):
-                instruction = self.profile(profile)
-                check_name = f"Check for {profile}"
-                end = b"<!-- /pre-send-checks -->"
-                instruction.write_bytes(instruction.read_bytes().replace(
-                    end, f"**{check_name}**: Check the draft.\n\n".encode() + end))
                 self.cli("--profile", profile, "--claude", "--codex")
                 for rel in (SHARED, *INSTRUCTIONS.values()):
                     installed = self.home / rel
@@ -738,15 +733,9 @@ runpy.run_path("install.py", run_name="__main__")
                 self.assertEqual(installed_env.read_bytes(), source_env.read_bytes())
                 self.assertFalse(installed_env.samefile(source_env))
                 hook_env = {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONIOENCODING": "ascii"}
-                compact = self.python(hook, "claude-md", **hook_env)
-                self.assertEqual(compact.returncode, 0, compact.stderr)
-                self.assertEqual(compact.stdout, self.profile(profile).read_text(encoding="utf-8"))
-                presend = self.python(hook, "pre-send", **hook_env)
-                self.assertEqual(presend.returncode, 0, presend.stderr)
-                context = json.loads(presend.stdout)["hookSpecificOutput"]
-                self.assertEqual(context["hookEventName"], "UserPromptSubmit")
-                self.assertIn("Top line first.", context["additionalContext"])
-                self.assertIn(check_name + ".", context["additionalContext"])
+                env_out = self.python(hook, "environment", **hook_env)
+                self.assertEqual(env_out.returncode, 0, env_out.stderr)
+                self.assertTrue(env_out.stdout)
 
     def test_settings_write_through_and_edits_to_copies(self):
         self.cli("--profile", "pony", "--claude", "--codex")
