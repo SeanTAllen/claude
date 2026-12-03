@@ -24,12 +24,14 @@ Give estimates of time, cost, or progress only when you can explain their basis.
 
 **"Don't touch X" scopes to the plan, not to design exploration**: When scoping constraints say not to modify something in the current plan, that doesn't prohibit exploring how it should evolve in future work. Design discussion is always allowed. The constraint means "don't change it in this PR," not "don't think about it."
 
-**Mandatory review checkpoints**: When you disagree with a reviewer's finding, escalate to Sean — do not resolve disputes unilaterally. The plan review and pre-PR principle review must each return clean. The final code or documentation review can finish with parked findings for Sean. (In autonomous mode, follow `/autonomous-mode` for disputes and judgment calls.)
+**Mandatory review checkpoints**: Use the GitHub issue's `Review Level` field (`None`, `Low`, `Medium`, `High`) when set (load `/graphql-bash` to read or raise it). Treat `Review Level` as a floor: raise it when diagnosis or the diff hits a higher-risk trigger, and never lower it. When no issue or `Review Level` exists, pick the level from the plan and re-check against the diff:
 
-1. After devising a plan, run the automated plan review in `/principle-review`. Address findings and repeat with a fresh reviewer until clean. Present the reviewed plan to Sean for approval unless autonomous mode applies.
-2. After implementation, run the project’s lint command if it has one and fix every failure before review. Run the automated pre-PR principle review with a fresh reviewer each round until clean. Then run `/pony-code-review` for code changes or `/pony-docs-review` for documentation-only changes. Follow the selected skill's pre-PR process for mode selection, reporting, fixes, and further review. Fix unambiguous findings without waiting. Park decisions that need Sean's judgment and findings you disagree with. Open the PR when only parked items remain and list them for Sean.
+- **`None`**: Truly trivial change (typo, comment tweak, one-line config or link fix, zero behavior change) or set by Sean. Skip plan review and pre-PR review; run self-review, lint, tests, and CI.
+- **`Low`**: Small, local, low-risk change. Run automated plan `/principle-review` and pre-PR `/principle-review` until each returns clean. Skip `/pony-code-review` and `/pony-docs-review`.
+- **`Medium`**: Bounded bug fix, simple refactor, straightforward tests, small pattern-following feature, or mechanical multi-file doc or config update. Run plan `/principle-review` until clean, then `/pony-code-review` or `/pony-docs-review` in `lightweight` mode (no pre-PR `/principle-review`). Escalate to `High` on high finding density or structural defects.
+- **`High`**: Public API change, new feature with non-obvious design, cross-subsystem or ownership boundary change, concurrency, memory, FFI, or security logic, or uncertain approach. Run plan `/principle-review` until clean, then `/pony-code-review` or `/pony-docs-review` in `full` mode until clean (no pre-PR `/principle-review`).
 
-The only exception to the review checkpoints: if you believe a change is truly trivial (a typo fix, a one-line config change), ask Sean for permission to skip the review. Do not decide on your own that something is trivial enough to skip. When in doubt, run the review.
+Present reviewed plans to Sean for approval unless autonomous mode applies. Before any pre-PR review, run the project's lint command if it has one and fix every failure. Fix unambiguous findings without waiting, park judgment calls, and escalate reviewer disputes to Sean (in autonomous mode, follow `/autonomous-mode`). Open the PR when only parked items remain and list them for Sean.
 
 **Where to talk to Sean**: Talk to Sean in the CLI.
 
@@ -109,9 +111,9 @@ Use a feature branch for changes unless Sean explicitly requests main. Never com
 
 **Load `/pony-software-design` for design work**: When the task involves designing APIs, type systems, features, or system boundaries — not just implementing an existing design — load `/pony-software-design` before starting. This includes any work where you're deciding what types to create, what a public interface looks like, or where ownership boundaries fall. The skill counters the tendency to retrieve familiar patterns instead of discovering what the problem needs.
 
-**Load `/pony-code-review` for code reviews**: Part of the pre-PR review pipeline (see "Mandatory review checkpoints") — runs after self-review passes. Also available standalone for reviewing existing PRs or others' changes. Not for trivial fixes — ask permission to skip review for those.
+**Load `/pony-code-review` for code reviews**: Use for `Medium` (`lightweight`) and `High` (`full`) code changes under "Mandatory review checkpoints", or standalone for existing PRs and branches.
 
-**Load `/pony-docs-review` for documentation reviews**: When reviewing documentation-only changes — tutorial content, website pages, reference docs, or other prose-primary changes where code-focused review personas don't apply. Part of the pre-PR review pipeline when the change is documentation-only; also available standalone. Not for one-line typo fixes or trivial formatting changes — ask permission to skip review for those; principle-review alone is sufficient.
+**Load `/pony-docs-review` for documentation reviews**: Use for `Medium` (`lightweight`) and `High` (`full`) documentation-only changes under "Mandatory review checkpoints", or standalone for existing documentation PRs and branches.
 
 ## Code Design Principles
 
