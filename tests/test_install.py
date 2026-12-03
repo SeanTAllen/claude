@@ -1,6 +1,7 @@
 import decimal
 import json
 import os
+import platform
 import shutil
 import sqlite3
 import stat
@@ -735,7 +736,21 @@ runpy.run_path("install.py", run_name="__main__")
                 hook_env = {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONIOENCODING": "ascii"}
                 env_out = self.python(hook, "environment", **hook_env)
                 self.assertEqual(env_out.returncode, 0, env_out.stderr)
-                self.assertTrue(env_out.stdout)
+                if platform.system() == "Windows":
+                    expected_env = self.home / ".claude/environments/windows.md"
+                else:
+                    expected_env = self.home / ".claude/environments/linux.md"
+                    try:
+                        if "microsoft" in Path("/proc/version").read_text().lower():
+                            expected_env = self.home / ".claude/environments/linux-wsl2.md"
+                    except FileNotFoundError:
+                        pass
+                expected_text = (
+                    expected_env.read_text(encoding="utf-8")
+                    if expected_env.is_file()
+                    else ""
+                )
+                self.assertEqual(env_out.stdout, expected_text)
 
     def test_settings_write_through_and_edits_to_copies(self):
         self.cli("--profile", "pony", "--claude", "--codex")
