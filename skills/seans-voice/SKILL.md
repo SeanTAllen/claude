@@ -289,33 +289,9 @@ Voice calibration comes only from vetted material — Sean's personal blog and p
 
 ## Self-review
 
-The anti-patterns above don't get applied just by being read before you
-write — a draft comes out in your default register no matter what's loaded.
-They get applied by a review pass afterward, and the pass only works when
-it's narrow. Reading the whole draft for "voice, generally" catches almost
-nothing. Reading it for one anti-pattern at a time catches that one every
-time.
+After drafting substantial prose, do a focused self-check before shipping or handing off to `/review-for-seans-voice`:
 
-So after drafting any substantial prose, review it one anti-pattern at a
-time. Run the content check from "Content first" as the first pass and the
-non-negotiable one: go sentence by sentence, cover the colorful part, and
-confirm a specific verifiable fact is left. Any sentence that comes up
-empty gets the real fact written in or gets cut. It goes first because a
-clever sentence that says nothing is the most common failure and it slips
-past every other pass — the others hunt for different tells, and a hollow
-sentence trips none of them.
+- **Content first:** Check that every sentence leaves a specific, verifiable fact when you strip away color or flourish. Cut hollow sentences or write the real fact in.
+- **Recurring slips:** Check for anthropomorphizing (static things like libraries, releases, or changes taking action verbs, or machines given cognition/intent verbs), unclear antecedents, rushed inflection points, inflated claims (hyperbolic in *what* instead of *how*), AI tells, and — when discussing others' work — punching at the people behind the work.
 
-The other passes that recur and need their own look: anthropomorphizing,
-unclear antecedents, rushing inflection points, inflated claims (hyperbolic
-in *what* instead of *how*), AI tells, and — whenever the draft discusses
-anyone else's work — punching at the people behind the work. For each, read
-the whole draft for that one thing and produce concrete evidence — the
-instances and their rewrites, or an explicit "none." Not "I considered it."
-For anthropomorphizing, "an explicit none" is not a sentence — it is a table.
-List every clause in the draft whose subject is not a person, with its verb,
-and mark each one a machine's literal operation or an action a static thing
-can't take. Only that table earns "none." A holistic "reads like Sean, nothing
-jumped out" is the exact failure this guards against: a whole post once cleared
-that way while every library "picked up," every change "reached," and a release
-"dropped" a platform. The table catches what the feel waves through.
-If a pass turns up a lot, the piece needs rework, not line edits.
+If the check turns up a pattern across the draft, rework the draft rather than patching line by line.

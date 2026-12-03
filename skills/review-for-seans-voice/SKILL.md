@@ -59,8 +59,7 @@ For Sean's voice, also count em dashes and flag heavy use. For another project v
 
 1. **Identify the artifact and assemble the source bundle** (table above).
 2. **Run the mechanical pre-check.** Capture results.
-3. **Make an evidence dir:** `~/tmp/voice-review-<timestamp>/`. Each persona writes its detailed evidence to a file there; pass the path in the prompt.
-4. **Spawn the lens personas in parallel**, each a fresh-context subagent using your most capable available model. Full review runs six lenses: Voice, Agency, Narrative, Orientation, Tightness, and Content-honesty. Lightweight mode runs four lenses: Voice, Agency, Narrative, and Content-honesty. In both modes, **Accuracy** joins **only when the draft has code or makes technical/behavioral claims about a system** (a feature post, an architecture walkthrough, or a technical issue or PR description); skip it for an essay or opinion piece with nothing to verify. Each prompt includes:
+3. **Spawn the lens personas in parallel**, each a fresh-context subagent using your most capable available model. Full review runs six lenses: Voice, Agency, Narrative, Orientation, Tightness, and Content-honesty. Lightweight mode runs four lenses: Voice, Agency, Narrative, and Content-honesty. In both modes, **Accuracy** joins **only when the draft has code or makes technical/behavioral claims about a system** (a feature post, an architecture walkthrough, or a technical issue or PR description); skip it for an essay or opinion piece with nothing to verify. Each prompt includes:
    - The persona document, read from `personas/<lens>.md`.
    - Its rulebook slice: the **Voice** persona gets the full `/seans-voice` content; the Narrative, Orientation, Tightness, and Content-honesty personas get the relevant sections of `references/craft-rules.md`. When reviewing a GitHub issue or PR description, also include `references/github.md` from `/git-workflow`. The **Agency** persona needs no rulebook slice — its rule is self-contained in its persona doc, and it works from the draft alone. The **Accuracy** persona reads the actual source instead — it checks against ground truth, not a rulebook.
    - The draft in full.
@@ -73,42 +72,25 @@ For Sean's voice, also count em dashes and flag heavy use. For another project v
    - The shared persona output format (below).
    - "You are an ensemble agent — return findings to the orchestrator, take no external
      actions, edit nothing."
-5. **Triage persona outputs** — confirm each addressed the actual draft and stayed on its
-   lens. Drop nothing silently. Hold the **enumerative lenses to a higher bar**: the Agency
-   lens must return its subject–verb table for the whole draft, and the Narrative lens the
-   numbered idea-sequence for each section. A holistic verdict from either — "no
-   anthropomorphizing," "reads fine" — with no enumeration behind it is not a pass; it is a
-   lens that skipped the work. Re-run it and demand the enumeration. This is the check the
-   last failure turned on: the voice persona returned "strongly in-voice" on prose full of
-   anthropomorphizing because nothing forced it to list what it claimed to have checked.
-6. **Synthesize** (inlined below — no external synthesizer skill).
-7. **Triage into Fix / Park** and act (below).
+4. **Triage persona outputs** — confirm each addressed the actual draft and stayed on its
+   lens. Drop nothing silently.
+5. **Synthesize** (inlined below — no external synthesizer skill).
+6. **Triage into Fix / Park** and act (below).
 
 **Freeze the draft during a round.** The lens personas read the draft in parallel; if you edit it while they run, each reads a different version, no two personas review the same text, and the round's agreement is worthless. Apply Fix items after synthesis, never as a persona returns one. A finding urgent enough to fix at once is a reason to stop the round, not to edit under it.
 
 ## Shared persona output format
 
-Include in every persona prompt. Each persona produces two artifacts.
-
-**Evidence file** (written to the provided path): every finding with the exact quoted
-text from the draft, what's wrong, the rule it violates, and the concrete rewrite.
-
-**Summary** (returned to the orchestrator):
+Include in every persona prompt. Return findings directly in your response:
 
 - **Findings**, ordered by severity (Blocking > Should-fix > Minor). Each:
   - **Quote**: the exact span from the draft.
   - **Lens**: this persona.
-  - **Problem**: what's wrong (concise — full reasoning is in the evidence file).
+  - **Problem**: what's wrong and which rule it violates.
   - **Fix or Park**: the persona's call — is the right change obvious (Fix), or does it
     need Sean (Park)? With the suggested rewrite (Fix) or the question (Park).
 - **Passes**: key things checked that read true. Brief — builds confidence.
 - **Uncertainties**: anything the persona couldn't judge without Sean or more source.
-
-**Enumerative lenses must show their work.** Agency and Narrative are enumeration lenses,
-not judgment lenses. Their summary carries the enumeration itself — Agency's subject–verb
-table for the whole draft, Narrative's numbered idea-sequence for each section — even when
-the verdict is clean. "None found" is credible only with the enumeration that proves every
-subject, and every section's order, was actually looked at. A summary without it goes back.
 
 ## Synthesis (inlined)
 
@@ -175,8 +157,8 @@ In autonomous mode, do not ship an unresolved Park finding as final. When plain 
 | Persona | Catches |
 |---|---|
 | `voice.md` | register/voice: AI tells, math-symmetry framings, definitional label-parallels, clipped-imperative cadence, glossed allusions, flattened colloquialisms, em-dash overuse, clipped-notes, twee register. Reads `seans-voice`. Anthropomorphizing has its own lens (`agency.md`); the voice lens flags an obvious one but the exhaustive pass is agency's. |
-| `agency.md` | the enumerative anthropomorphizing pass: every clause whose subject is not a person, tabled and judged person / literal-op / AGENCY. Catches a library, release, change, or version given an action it can't take, and a machine given cognition. Deliverable is the table, not a verdict. |
-| `narrative.md` | enumeration vs story, at section **and** prop level (a snippet/line-count/parenthetical can be dead cargo inside a good section); **and idea-order within each section** — a conclusion before its setup, a paragraph doubling back, a stranded sentence. Deliverable includes each section's numbered idea-sequence. |
+| `agency.md` | anthropomorphizing pass: catches a static thing (library, release, change, version, policy) given an action verb it can't take, and a machine given cognition or intent verbs. |
+| `narrative.md` | enumeration vs story, at section **and** prop level (a snippet/line-count/parenthetical can be dead cargo inside a good section); **and idea-order within each section** — a conclusion before its setup, a paragraph doubling back, a stranded sentence. |
 | `orientation.md` | concept-before-use, unclear antecedents, missing on-ramps, offloaded context, compressed recaps that strip framing, series-framing over the reader's question. |
 | `tightness.md` | reproduced linked source, props that don't earn their place, filler, wrong altitude for the artifact. **Gets the source bundle.** |
 | `content-honesty.md` | unsourced claims, invented framing/POV/thesis, invented quantitative characterizations, unearned promises, flattened source personality, lifted wording from unvetted sources, authorship/tense honesty. **Gets the source bundle.** |
