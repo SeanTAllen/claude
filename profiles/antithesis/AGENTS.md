@@ -115,7 +115,8 @@ When planning test work, writing new tests (including regressions), or reviewing
 
 **No error is unrelated**: Investigate every build or test error — including crashes or failures that vanish on retry — instead of dismissing it as flaky or unrelated. Find the actual cause in the code, test assumptions, or platform behavior.
 
-## Long-Running Commands
+## Shell and Long-Running Commands
+- **Never use wildcard or mass `rm` commands**: Claude Code's safety guard blocks wildcard or recursive glob removals (such as `rm *`, `rm -f *.tmp`, `rm -rf dir/*`) even in bypass mode, stalling unattended runs and subagents. Delete files you created by explicit path (`rm path/a path/b`), use repo commands (`git restore`, `make clean`) for tracked or build files, or leave scratch files in a dedicated unique directory under `~/tmp` without running wildcard cleanup. Include this constraint when delegating work to subagents (and tell read-only subagents not to write temp files on disk).
 - Never pipe long-running build/test commands through `tail` or `head`. Pipe buffering can hide hangs for hours, and the pipeline's exit code becomes tail's (almost always 0) instead of the command's — so a failed build or test reports success with the `FAILED` line buried above what tail printed. Run it unpiped, or `tee` to a file and grep the file for failures.
 - For docker buildx, CI sanity checks, or anything >30s, stream full output and set an explicit timeout
 - If a command appears stuck, diagnose immediately rather than waiting

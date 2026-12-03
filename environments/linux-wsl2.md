@@ -1,6 +1,6 @@
 ## WSL2 Temp Files
 
-**Use `~/tmp` instead of `/tmp`**: Store temporary files in `~/tmp`, not `/tmp`. Create the directory if it doesn't exist. WSL doesn't automatically clean `/tmp` on reboot the way a native Linux install does, and `~/tmp` keeps temp files in the user's space where they're easier to find and manage. Still clean up after yourself — delete temp files when you're done.
+**Use `~/tmp` instead of `/tmp`**: Store temporary files in `~/tmp`, not `/tmp`. Create the directory if it doesn't exist. WSL doesn't automatically clean `/tmp` on reboot the way a native Linux install does, and `~/tmp` keeps temp files in the user's space where they're easier to find and manage. Clean up files you created by explicit path (`rm ~/tmp/my-file`); never use wildcard `rm` (such as `rm ~/tmp/*` or `rm -rf dir/*`), which triggers Claude Code's safety guard and stalls subagents.
 
 ## WSL2 Mirrored Networking
 

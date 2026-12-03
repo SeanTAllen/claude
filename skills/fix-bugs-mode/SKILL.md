@@ -9,7 +9,7 @@ Sean can invoke this mode with `/fix-bugs-mode <owner/repo>` or explicitly ask y
 
 Load [autonomous mode](../autonomous-mode/SKILL.md), [Zulip](../zulip/SKILL.md) and the [Git workflow](../git-workflow/SKILL.md). Follow the active profile and the repository instructions, including any checkout restrictions.
 
-Reserve one issue at a time. On resumption, compare your autonomous-mode notes with the live issue, PR and Zulip topics. Resume the active issue first. Keep the reservation while you wait for CI or for Sean's answer on a viable fix.
+Reserve one anchor issue at a time by default, and expand to a confirmed cluster only when diagnosis shows one shared root cause resolves multiple open bugs (see below). On resumption, compare your autonomous-mode notes with the live issue, PR and Zulip topics. Resume the active issue or cluster first. Keep the reservation while you wait for CI or for Sean's answer on a viable fix.
 
 For a queue request, start a topic for the run in the project's channel. Post decisions you make outside an issue reservation, such as which issue to take next, in that topic. Post each issue's decision-log entries and questions in its issue topic.
 
@@ -23,6 +23,8 @@ Among the eligible, non-interfering bugs you can fix with the available evidence
 
 Refresh the issue, PRs and reservations before claiming. Follow the Zulip issue reservation procedure and check again after posting. Once you confirm the reservation, follow the [GitHub assignment procedure](../git-workflow/SKILL.md#assign-an-issue-when-you-take-a-bug-fix) before starting diagnosis. During diagnosis, compare the actual cause and fix with other active work. If you discover overlap, coordinate with the other owner before continuing.
 
+**Clustering related bugs.** When scanning the queue, note clusters of open issues that appear to share an underlying cause, and start with the highest-priority (or most representative) issue as your anchor — do not claim speculative siblings before diagnosis confirms the shared cause. Once diagnosis proves one root cause and one coherent fix resolves sibling open bugs (none owned by someone else, and none blocked on `needs discussion` or an open public API choice), reserve and assign each confirmed sibling on Zulip and GitHub (checking for competing reservations on each), link all of them (`Closes #A`, `Closes #B`, ...) in the same PR, and use the highest `Review Level` across the cluster (raising to `High` if fixing the deeper cause crosses subsystem boundaries). If addressing the deeper cause turns into an architectural redesign or hits an open public API choice, stop and raise it with Sean rather than expanding silently.
+
 If diagnosis uncovers an open public API choice, record which decision is missing and leave the issue for triage. If you verify the bug is already fixed, record the evidence. If reasonable diagnosis leaves you unable to proceed, record what you checked and what you still need. In each case, post your findings and the state of any branch or PR in the issue topic. Follow the assignment procedure to remove Sean before releasing or handing off the reservation. Then move to another issue. Reconsider a deferred issue when new information lets you proceed.
 
 ## Fix the bug
@@ -35,7 +37,7 @@ Develop and validate locally. Use a VM or another available machine when needed.
 
 ## Merge and continue
 
-Link the PR to the issue so GitHub closes the issue on merge. Monitor the PR through completion. For its current head commit, identify the applicable checks and inspect every result, including optional checks. Wait for pending checks and investigate missing results. If a check fails, flag the failure to Sean and diagnose it. Fix the failure and verify all checks again on the new head. Merge with a failed check only if Sean explicitly approves that specific failure. If no checks apply, merge only if Sean explicitly directs you to merge without checks.
+Link the PR to each resolved issue (`Closes #N` for each issue in a cluster) so GitHub closes them on merge. Monitor the PR through completion. For its current head commit, identify the applicable checks and inspect every result, including optional checks. Wait for pending checks and investigate missing results. If a check fails, flag the failure to Sean and diagnose it. Fix the failure and verify all checks again on the new head. Merge with a failed check only if Sean explicitly approves that specific failure. If no checks apply, merge only if Sean explicitly directs you to merge without checks.
 
 Once the checks pass or Sean approves the applicable exception, confirm all separate API and repository approvals. Use the repository's merge method with `gh pr merge --match-head-commit <reviewed-sha>`. If the head changed, check the results and approvals for the new head before retrying. Verify the merged PR and the closed issue on GitHub. If the issue remains open, check why and close it once you verify the merge resolves it.
 
