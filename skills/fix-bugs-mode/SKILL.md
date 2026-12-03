@@ -27,7 +27,7 @@ If diagnosis uncovers an open public API choice, record which decision is missin
 
 ## Fix the bug
 
-Follow the profile's debugging procedure before forming a hypothesis. Reproduce the failure, establish its cause and reach, and run the plan review. Use autonomous mode to record the reviewed plan and proceed. Follow the project's test, lint, release note and pre-PR review procedures. Vet suspected issues under the active profile.
+Follow the profile's debugging procedure before forming a hypothesis. Reproduce the failure, establish its cause and reach, and check the issue's `Review Level` field via `/graphql-bash` (raise it if diagnosis or the diff hits a higher-risk trigger; never lower it). Follow the active profile's "Mandatory review checkpoints" for that `Review Level`. Use autonomous mode to record the reviewed plan and proceed. Follow the project's test, lint, and release note procedures. Vet suspected issues under the active profile.
 
 Decide each internal question under the active profile's "Internal engineering decisions" rule. Log the decision in the issue topic as autonomous mode describes. When that rule says to ask Sean, ask early. Get his approval wherever the active profile or repository requires it. Group the independent questions you already know. Give a small example, your recommendation and the consequences for each choice. Follow the Zulip reply procedure and continue independent work on this issue. Before merge, confirm that Sean explicitly approved each public API choice. Use his recorded approval if it covers that choice. Otherwise, ask him to approve the choice specified in the issue.
 
