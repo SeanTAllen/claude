@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+exec "$(dirname -- "$0")/../zulip-enroll.py" "$@" > >(
+  while IFS= read -r profile; do
+    printf '%s\n' "$profile"
+    printf 'Zulip profile: %s\n' "$profile" >&2
+  done
+)

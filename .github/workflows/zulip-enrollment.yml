@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/zulip-enrollment.yml'
       - 'skills/zulip/zulip-enroll.py'
+      - 'skills/zulip/antigravity/zulip-enroll'
       - 'tests/test_zulip_enrollment*.py'
 permissions:
   contents: read
