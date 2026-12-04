@@ -60,7 +60,7 @@ The log is not a list of parked items. When you park an item, you leave an open 
 
 The decision log is also not a log of mistakes you caught and fixed. A command that misfired, a bug in your own work — these have a right answer, so they aren't decisions and don't go in the log. Leave corrected mistakes out of the report unless they still affect the result Sean will rely on. That's what separates a mistake from a backtrack (see "When you get stuck"), where the path you abandon is itself defensible — a real option, not an error — so you do log the switch.
 
-Keep the decision log in your working notes file, not in the PR. On internal Zulip, read the replies in the topic before each post, and post each new decision entry as soon as you add it. In the CLI, record entries in your working notes file as you work and present the full decision log in the final report.
+Keep the decision log in your working notes file, not in the PR. On internal Zulip, post each new decision entry as soon as you add it. In the CLI, record entries in your working notes file as you work and present the full decision log in the final report.
 
 Keep the log in the order you made the decisions, start to finish. Each one was made standing on the ones before it, so the order is what shows Sean how you got where you got. A log sorted any other way hides that — he cannot see which later calls rest on an earlier one he disagrees with.
 
