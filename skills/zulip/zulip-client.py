@@ -154,6 +154,23 @@ def cmd_read(args, opener=urllib.request.urlopen):
 
 def cmd_send(args, opener=urllib.request.urlopen):
     content = read_content(args)
+    api_request(
+        args.config,
+        "GET",
+        "get_stream_id",
+        params={"stream": args.channel},
+        opener=opener,
+    )
+    api_request(
+        args.config,
+        "POST",
+        "users/me/subscriptions",
+        params={
+            "subscriptions": json.dumps([{"name": args.channel}]),
+            "authorization_errors_fatal": "true",
+        },
+        opener=opener,
+    )
     params = {
         "type": "channel",
         "to": args.channel,
@@ -358,7 +375,7 @@ def build_parser():
     p_read.add_argument("--html", action="store_true", help="Request rendered HTML instead of raw markdown.")
     p_read.set_defaults(func=cmd_read)
 
-    p_send = sub.add_parser("send", help="Send a message to a channel topic.")
+    p_send = sub.add_parser("send", help="Subscribe to an existing channel and send a message to a topic.")
     add_common_args(p_send)
     p_send.add_argument("--channel", required=True, help="Channel (stream) name.")
     p_send.add_argument("--topic", required=True, help="Topic name.")

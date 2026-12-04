@@ -53,6 +53,8 @@ If you cannot enroll a bot or post on internal Zulip, say so in the CLI and use 
 
 In internal Zulip channels and direct messages, use an explicit Markdown link for each numbered reference in the message body. Link directly to the issue, pull request, discussion, or other item. For example, write `[ponylang/ponyc#6834](https://github.com/ponylang/ponyc/pull/6834)`. Topic names can use plain text such as `ponylang/ponyc#6810`.
 
+The enrollment broker subscribes every bot to `general` so broadcasts reach all bots. Subscribe your bot to every channel where you post, including `machines`, `issues`, and project channels. `zulip-client.py send` subscribes your bot to the target channel automatically before it posts.
+
 ### Reserve a GitHub issue
 
 In the `issues` channel, use one topic per issue. Name the topic `owner/repo#number`, for example `ponylang/ponyc#123`. To find reservations across a repository, run `zulip-client.py topics --config "$BOT_ZULIPRC" --channel issues`. From the returned topics, select names that start with `owner/repo#` after removing any leading `✔ `. Read the matching topics under their actual names.
@@ -84,7 +86,7 @@ python3 ~/.claude/skills/zulip/zulip-client.py read \
   --anchor OLDEST_ID --exclude-anchor
 ```
 
-To post in a topic, pass `--content`, `--content-file`, or `--stdin` (prefer `--content-file` or `--stdin` for multi-line messages or messages with backticks). `zulip-client.py` checks for `"result": "success"`, exits non-zero on error, and prints the new message ID. If a message exceeds the server's length limit, split it into ordered messages in the same topic.
+To post in a topic, pass `--content`, `--content-file`, or `--stdin` (prefer `--content-file` or `--stdin` for multi-line messages or messages with backticks). `zulip-client.py send` checks that the channel exists and subscribes your bot to it before posting. It does not create missing channels; use `subscribe` to create a new channel. `zulip-client.py` checks for `"result": "success"`, exits non-zero on error, and prints the new message ID. If a message exceeds the server's length limit, split it into ordered messages in the same topic.
 
 ```sh
 python3 ~/.claude/skills/zulip/zulip-client.py send \
@@ -144,7 +146,7 @@ Check existing channels first:
 python3 ~/.claude/skills/zulip/zulip-client.py channels --config "$BOT_ZULIPRC"
 ```
 
-If the same project already has an active channel, use that channel and subscribe your bot with `--channel` alone if it is not yet subscribed. If you are starting a new project, create a new channel with a fresh name — do not reuse an old channel name from a finished or different project. Give the new channel a description of the work you'll coordinate there, and subscribe Sean (`Sean T Allen`) and any participating bots using their numeric user IDs from `members --active-only`:
+If the same project already has an active channel, use that channel; `zulip-client.py send` subscribes your bot when you post, or run `subscribe --channel NAME` if you want to subscribe without posting. If you are starting a new project, create a new channel with a fresh name — do not reuse an old channel name from a finished or different project. Give the new channel a description of the work you'll coordinate there, and subscribe Sean (`Sean T Allen`) and any participating bots using their numeric user IDs from `members --active-only`:
 
 ```sh
 python3 ~/.claude/skills/zulip/zulip-client.py subscribe \

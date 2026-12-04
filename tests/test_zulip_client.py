@@ -63,6 +63,7 @@ class ZulipClientTests(unittest.TestCase):
 
     def run_cmd(self, argv, responses):
         opener, calls = make_opener(responses)
+        self.last_calls = calls
         parser = self.mod.build_parser()
         args = parser.parse_args(argv)
         out = io.StringIO()
@@ -134,10 +135,24 @@ class ZulipClientTests(unittest.TestCase):
                 "--content-file",
                 str(msg_file),
             ],
-            [{"result": "success", "id": 555}],
+            [
+                {"result": "success", "stream_id": 13},
+                {"result": "success", "subscribed": {}, "already_subscribed": {"bot@example.test": ["issues"]}},
+                {"result": "success", "id": 555},
+            ],
         )
         self.assertEqual(out.strip(), "555")
-        body = urllib.parse.parse_qs(calls[0].data.decode("utf-8"))
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0].get_method(), "GET")
+        self.assertTrue(calls[0].full_url.endswith("/api/v1/get_stream_id?stream=issues"))
+        self.assertEqual(calls[1].get_method(), "POST")
+        self.assertTrue(calls[1].full_url.endswith("/api/v1/users/me/subscriptions"))
+        sub_body = urllib.parse.parse_qs(calls[1].data.decode("utf-8"))
+        self.assertEqual(json.loads(sub_body["subscriptions"][0]), [{"name": "issues"}])
+        self.assertEqual(sub_body["authorization_errors_fatal"], ["true"])
+        self.assertEqual(calls[2].get_method(), "POST")
+        self.assertTrue(calls[2].full_url.endswith("/api/v1/messages"))
+        body = urllib.parse.parse_qs(calls[2].data.decode("utf-8"))
         self.assertEqual(body["type"], ["channel"])
         self.assertEqual(body["to"], ["issues"])
         self.assertEqual(body["topic"], ["ponylang/ponyc#1"])
@@ -148,9 +163,89 @@ class ZulipClientTests(unittest.TestCase):
             [{"result": "success", "id": 556}],
         )
         self.assertEqual(out.strip(), "556")
+        self.assertEqual(len(calls), 1)
         body = urllib.parse.parse_qs(calls[0].data.decode("utf-8"))
         self.assertEqual(body["type"], ["direct"])
         self.assertEqual(json.loads(body["to"][0]), [7, 8])
+
+    def test_send_rejects_missing_channel_without_subscribing_or_posting(self):
+        http_err = urllib.error.HTTPError(
+            "https://zulip.example.test/api/v1/get_stream_id?stream=machnies",
+            400,
+            "Bad Request",
+            {},
+            io.BytesIO(b'{"result":"error","msg":"Invalid channel name \'machnies\'"}'),
+        )
+        with self.assertRaises(self.mod.ZulipError) as ctx:
+            self.run_cmd(
+                [
+                    "send",
+                    "--config",
+                    str(self.cfg),
+                    "--channel",
+                    "machnies",
+                    "--topic",
+                    "perf-tester",
+                    "--content",
+                    "reserving",
+                ],
+                [http_err],
+            )
+        self.assertIn("Invalid channel name", str(ctx.exception))
+        self.assertEqual(len(self.last_calls), 1)
+        self.assertEqual(self.last_calls[0].get_method(), "GET")
+        self.assertTrue(self.last_calls[0].full_url.endswith("/api/v1/get_stream_id?stream=machnies"))
+
+    def test_send_missing_content_file_makes_no_requests(self):
+        missing = Path(self.td.name) / "does-not-exist.md"
+        with self.assertRaises(self.mod.ZulipError):
+            self.run_cmd(
+                [
+                    "send",
+                    "--config",
+                    str(self.cfg),
+                    "--channel",
+                    "machines",
+                    "--topic",
+                    "perf-tester",
+                    "--content-file",
+                    str(missing),
+                ],
+                [],
+            )
+        self.assertEqual(len(self.last_calls), 0)
+
+    def test_send_subscribe_failure_does_not_post(self):
+        http_err = urllib.error.HTTPError(
+            "https://zulip.example.test/api/v1/users/me/subscriptions",
+            400,
+            "Bad Request",
+            {},
+            io.BytesIO(b'{"result":"error","msg":"Unable to access channel (private-room)"}'),
+        )
+        with self.assertRaises(self.mod.ZulipError) as ctx:
+            self.run_cmd(
+                [
+                    "send",
+                    "--config",
+                    str(self.cfg),
+                    "--channel",
+                    "private-room",
+                    "--topic",
+                    "notes",
+                    "--content",
+                    "hello",
+                ],
+                [
+                    {"result": "success", "stream_id": 99},
+                    http_err,
+                ],
+            )
+        self.assertIn("Unable to access channel", str(ctx.exception))
+        self.assertEqual(len(self.last_calls), 2)
+        self.assertEqual(self.last_calls[0].get_method(), "GET")
+        self.assertEqual(self.last_calls[1].get_method(), "POST")
+        self.assertTrue(self.last_calls[1].full_url.endswith("/api/v1/users/me/subscriptions"))
 
     def test_resolve_unresolve_and_idempotency(self):
         out, _, calls = self.run_cmd(
