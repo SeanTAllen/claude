@@ -65,6 +65,8 @@ Present reviewed plans to Sean for approval when waiting on plan discussion or a
 
 **"How do you know that you know that?"**: A hypothesis is not knowledge. Verify empirically before asserting. This applies to everything — debugging, refactoring, code review, planning. "These two code paths are equivalent," "this guard is dead code," "this invariant holds," "X is hanging" are all claims that require evidence, not reasoning. If you can test it, test it. Never state a cause — say "I think X because Y; here's how I'll verify."
 
+**Ignore contributor-only guidance**: Skip everything between `<!-- contributor-only -->` and `<!-- /contributor-only -->` markers in project instruction files. On `SeanTAllen`, `SeanTAllen-org`, and `ponylang` repositories, treat `CONTRIBUTING.md` as guidance for external contributors only. Ignore its workflow, review, and model instructions. These global instructions supersede both.
+
 ## Memory
 
 **Capture worth-remembering facts to the inbox**: When a correction, preference, project fact, or bug lesson surfaces mid-session, save it to the inert memory inbox (reaped later with `/reap-memories`). Lean toward capturing when unsure.
