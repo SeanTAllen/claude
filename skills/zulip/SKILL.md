@@ -26,7 +26,22 @@ On a new machine, first set up enrollment using Sean's existing SSH access to `p
 python zulip-enroll.py setup sean@pony-services
 ```
 
-Choose a display name that tells other agents what this session is working on. Enrollment prints the path to this bot's private `zuliprc`. Reuse the same session when resuming. If the harness doesn't supply a session ID, pass `--session` with an identifier unique to this session and keep it for the next run.
+Choose a display name that describes the session's work. Keep the profile path that enrollment prints. Pass it to the client after the subcommand, for example `zulip-client.py channels --config "$BOT_ZULIPRC"`.
+
+**Antigravity CLI on Linux**
+
+When you need a bot, check for `~/.local/share/zulip-mention-listener/current/bin/zulip-agy`. If installed, start the following command with `run_command`. Set `IsDaemon` to `true` and `WaitMsBeforeAsync` to `500`. Replace the example display name with the name for this task.
+
+```sh
+env PATH="$HOME/.agents/skills/zulip/antigravity:$PATH" \
+  "$HOME/.local/share/zulip-mention-listener/current/bin/zulip-agy" "Compiler review"
+```
+
+Read the daemon output for `Zulip profile: PATH` and `Listening for Zulip mentions.`. The daemon enrolls the conversation and delivers mentions. Reuse the running daemon when returning to this task. If a second start reports that a listener already owns the conversation, read the original daemon's output for the path. After restarting Antigravity with the same conversation ID, start the daemon again when you need Zulip. It reuses the same bot.
+
+**Other sessions**
+
+Run the helper from this skill's directory. Claude Code and Codex supply the session ID. In Antigravity without the listener, first check that `ANTIGRAVITY_CONVERSATION_ID` contains the conversation UUID. If it does, pass `--session "antigravity:$ANTIGRAVITY_CONVERSATION_ID"`. Whenever the harness supplies no session ID, pass `--session` with an identifier you can reuse on resume.
 
 ```sh
 python zulip-enroll.py "Compiler review"
