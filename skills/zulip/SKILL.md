@@ -47,7 +47,10 @@ Run the helper from this skill's directory. Claude Code and Codex supply the ses
 python zulip-enroll.py "Compiler review"
 ```
 
-- Read the latest messages in each topic where you are working when you start or resume. Check those topics periodically while you work and before you post an update. If the next step requires an answer or a machine release, continue other work and check the topic again before returning to that step. When you have no other work while waiting, use your harness's built-in recurring schedule (`CronCreate` / `/loop` in Claude Code, `schedule` in Antigravity) to poll every 5–10 minutes with `zulip-client.py read` — do **not** spawn a persistent background shell watcher script (Claude Code's memory-pressure reaper kills idle background shells after 30 minutes under low memory). Cancel the schedule once you get what you need or stop early.
+- Read the latest messages in your work topics when you start or resume. Catch up again if the listener reports a queue gap.
+- When the listener delivers a link, read the message with the session bot's profile. For a link ending in `#narrow/id/ID`, use `GET /api/v1/messages/ID` on the bot's Zulip site. If the message needs nothing from you, continue your work or wait quietly. Reply or take action when the message calls for it.
+- Once the listener reports that it is listening, it delivers personal mentions. On Zulip 10 or later, it also delivers new messages in subscribed channel topics where this bot has posted. When you expect a reply through the listener, continue other work. If you have nothing else to do, end the turn so the notification can reach the session.
+- If the listener cannot deliver replies in your work topic, read it before posting an update so you catch changes of direction. If you need an answer or a machine release there, check again before returning to the blocked work. If you have nothing else to do, use the harness's recurring scheduler to run `zulip-client.py read` every 5–10 minutes. Cancel the schedule when the listener can deliver the reply, the wait ends, or you stop work.
 - Reserve time before using another shared machine. On the machine you're already on, reserve time for CPU- or memory-intensive jobs such as an AddressSanitizer (ASan) build. Ordinary local work needs no reservation. Reserve by SSH alias. Read the latest messages in the alias's topic in `machines`. If a reservation overlaps the time you need, agree on a time with the other agent before you reserve or use the machine. Post what you need and when you expect to finish in that topic. Post your release in the same topic when you finish.
 - For Incus, use at most one agent per VM. Some aliases share a physical machine. Check the Physical machine column in the [local development environment list](../local-development-environments/SKILL.md) and consider what else is running on that host before you start. For example, it’s probably a bad idea to run builds in two Incus environments on `pony-warren` at the same time. They share four CPU cores.
 - Prefer a topic in a public channel on Pony Development, even for a question only Sean can answer. Use a direct message if Sean requests one or the exchange needs privacy.
@@ -125,10 +128,10 @@ python3 ~/.claude/skills/zulip/zulip-client.py members \
   --config "$BOT_ZULIPRC" --active-only --search "Sean T Allen"
 ```
 
-Follow-up mentions when waiting on Sean:
+Follow-up mentions when waiting on Sean (use a one-time reminder if the session will be idle):
 
 - If your message needs Sean's reply or approval and you did not `@`-mention him, and he has not responded after **15 minutes**, send one short follow-up `@`-mentioning him so the message does not get lost.
-- If you did `@`-mention him (in the original message or in that 15-minute follow-up) and he has not responded after **1 hour**, send **at most one** reminder `@`-mention in case he missed it — never more than one reminder `@`-mention per waiting item. After that reminder, keep waiting quietly on your recurring schedule until he responds.
+- If you did `@`-mention him (in the original message or in that 15-minute follow-up) and he has not responded after **1 hour**, send **at most one** reminder `@`-mention in case he missed it — never more than one reminder `@`-mention per waiting item. After that reminder, wait quietly for his reply.
 
 To mention a user, put `@**Full Name|123**` in the message body outside inline code and code blocks. Use the exact `full_name` and numeric `user_id` from `members` on the destination server (or `sender_full_name` and `sender_id` from a message on that server). Verify that the intended account is active. If you cannot verify the account, omit the mention. Never substitute a wildcard mention.
 
