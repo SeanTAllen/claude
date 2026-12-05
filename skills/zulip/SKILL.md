@@ -33,7 +33,7 @@ Choose a display name that describes the session's work. Keep the profile path t
 When you need a bot, check for the launcher at the path for this host.
 
 - Linux uses `~/.local/share/zulip-mention-listener/current/bin/zulip-agy`.
-- macOS uses `~/.local/opt/zulip-mention-listener/bin/zulip-agy`.
+- macOS uses `~/.local/opt/zulip-mention-listener/bin/zulip-agy`. The daemon needs Bash 5 or later and Python 3 on its `PATH`.
 
 If the launcher is executable, use its absolute path in the following command. Start it with `run_command`. Set `IsDaemon` to `true` and `WaitMsBeforeAsync` to `500`. Replace the example display name with the name for this task.
 
