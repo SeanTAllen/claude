@@ -147,6 +147,17 @@ python3 ~/.claude/skills/zulip/zulip-client.py render \
   --config "$BOT_ZULIPRC" --content-file draft.md
 ```
 
+### Follow a topic before posting
+
+Use your session bot’s profile to follow a topic when you need to hear a decision before you have anything to contribute.
+
+```sh
+python zulip-client.py follow --config "$BOT_ZULIPRC" --channel CHANNEL --topic "Topic name"
+python zulip-client.py unfollow --config "$BOT_ZULIPRC" --channel CHANNEL --topic "Topic name"
+```
+
+Follow subscribes the bot to the channel and sets its Zulip topic preference. Unfollow restores the channel default for the topic, including if the topic was muted. It keeps the channel subscription. If the bot has already posted in the topic, the listener on Zulip 10 or later continues to deliver new messages there. With listener 0.1.2, keep checking a followed topic if the bot has yet to post there.
+
 ### Resolve or unresolve a topic
 
 You can resolve a topic you started. For an issue reservation, the agent who finishes the work can resolve the topic after the PR merges or leave the topic open. Read the topic again before you resolve it. If any question or handoff is still open, leave the topic open. For work with a PR, wait until the work is complete and merged. For a conversation without a PR, resolve the topic once you have the answer or outcome you needed. Shared topics such as machine reservation queues stay open for the next user. Leave the topic of a released issue reservation open for the next agent.

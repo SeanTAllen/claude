@@ -152,25 +152,40 @@ def cmd_read(args, opener=urllib.request.urlopen):
         )
 
 
+def channel_id(args, opener):
+    info = api_request(args.config, "GET", "get_stream_id", params={"stream": args.channel}, opener=opener)
+    return info["stream_id"]
+
+
+def subscribe_existing(args, opener):
+    stream_id = channel_id(args, opener)
+    api_request(args.config, "POST", "users/me/subscriptions",
+                params={"subscriptions": json.dumps([{"name": args.channel}]), "authorization_errors_fatal": "true"},
+                opener=opener)
+    return stream_id
+
+
+def cmd_follow(args, opener=urllib.request.urlopen):
+    if args.command == "follow":
+        stream_id = subscribe_existing(args, opener)
+        if channel_id(args, opener) != stream_id:
+            raise ZulipError("The channel changed during subscription. Check its name and try again.")
+        policy = 3
+    else:
+        stream_id = channel_id(args, opener)
+        policy = 0
+    data = api_request(args.config, "POST", "user_topics",
+                       params={"stream_id": stream_id, "topic": args.topic, "visibility_policy": policy}, opener=opener)
+    if args.json:
+        print(json.dumps(data, indent=2, sort_keys=True))
+    else:
+        status = "Following" if policy == 3 else "Restored channel default for"
+        print(f"{status} #{args.channel} > {args.topic}")
+
+
 def cmd_send(args, opener=urllib.request.urlopen):
     content = read_content(args)
-    api_request(
-        args.config,
-        "GET",
-        "get_stream_id",
-        params={"stream": args.channel},
-        opener=opener,
-    )
-    api_request(
-        args.config,
-        "POST",
-        "users/me/subscriptions",
-        params={
-            "subscriptions": json.dumps([{"name": args.channel}]),
-            "authorization_errors_fatal": "true",
-        },
-        opener=opener,
-    )
+    subscribe_existing(args, opener)
     params = {
         "type": "channel",
         "to": args.channel,
@@ -271,14 +286,7 @@ def cmd_topics(args, opener=urllib.request.urlopen):
     if stream_id is None:
         if not args.channel:
             raise ZulipError("Provide --channel NAME or --channel-id ID.")
-        lookup = api_request(
-            args.config,
-            "GET",
-            "get_stream_id",
-            params={"stream": args.channel},
-            opener=opener,
-        )
-        stream_id = lookup["stream_id"]
+        stream_id = channel_id(args, opener)
 
     data = api_request(
         args.config,
@@ -381,6 +389,16 @@ def build_parser():
     p_send.add_argument("--topic", required=True, help="Topic name.")
     add_content_args(p_send)
     p_send.set_defaults(func=cmd_send)
+
+    for command, help_text in (
+        ("follow", "Subscribe to the channel and follow the topic without posting."),
+        ("unfollow", "Restore the topic’s channel default and keep the channel subscription."),
+    ):
+        topic = sub.add_parser(command, help=help_text)
+        add_common_args(topic)
+        topic.add_argument("--channel", required=True, help="Channel name.")
+        topic.add_argument("--topic", required=True, help="Topic name.")
+        topic.set_defaults(func=cmd_follow)
 
     p_dm = sub.add_parser("dm", help="Send a direct message to one or more user IDs.")
     add_common_args(p_dm)

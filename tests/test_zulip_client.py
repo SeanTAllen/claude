@@ -120,6 +120,37 @@ class ZulipClientTests(unittest.TestCase):
         self.assertIn("[101] 1700000000 Sean T Allen (id=7)", out)
         self.assertIn("--anchor 101 --exclude-anchor", err)
 
+    def test_follow_and_unfollow_use_selected_account_and_existing_channel(self):
+        for cmd, policy in (("follow", "3"), ("unfollow", "0")):
+            with self.subTest(command=cmd):
+                responses = [{"result": "success", "stream_id": 17}]
+                if cmd == "follow":
+                    responses.extend([{"result": "success"}, {"result": "success", "stream_id": 17}])
+                responses.append({"result": "success"})
+                out, _, calls = self.run_cmd(
+                    [cmd, "--config", str(self.cfg), "--channel", "tools", "--topic", "draft & review", "--json"],
+                    responses,
+                )
+                self.assertEqual(json.loads(out)["result"], "success")
+                self.assertTrue(calls[0].full_url.endswith("/get_stream_id?stream=tools"))
+                endpoints = [r.full_url.split("/api/v1/")[1] for r in calls[1:]]
+                expected = ["users/me/subscriptions", "get_stream_id?stream=tools", "user_topics"] if cmd == "follow" else ["user_topics"]
+                self.assertEqual(endpoints, expected)
+                auth = "Basic " + base64.b64encode(b"bot@example.test:secretkey123").decode()
+                for request in calls:
+                    self.assertEqual(urllib.parse.urlsplit(request.full_url).netloc, "zulip.example.test")
+                    self.assertEqual(request.get_header("Authorization"), auth)
+                self.assertEqual(calls[-1].get_method(), "POST")
+                self.assertEqual(urllib.parse.parse_qs(calls[-1].data.decode()),
+                                 {"stream_id": ["17"], "topic": ["draft & review"], "visibility_policy": [policy]})
+
+    def test_follow_stops_if_channel_changes_during_subscription(self):
+        with self.assertRaisesRegex(self.mod.ZulipError, "channel changed"):
+            self.run_cmd(["follow", "--config", str(self.cfg), "--channel", "tools", "--topic", "build"],
+                         [{"result": "success", "stream_id": 17}, {"result": "success"},
+                          {"result": "success", "stream_id": 22}])
+        self.assertEqual(len(self.last_calls), 3)
+
     def test_send_from_content_file_and_dm(self):
         msg_file = Path(self.td.name) / "msg.md"
         msg_file.write_text("Check `backticks` & newlines\nline 2", encoding="utf-8")
