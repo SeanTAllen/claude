@@ -44,6 +44,16 @@ env PATH="$HOME/.agents/skills/zulip/antigravity:$PATH" \
 
 Read the daemon output for `Zulip profile: PATH` and `Listening for Zulip mentions.`. The daemon enrolls the conversation and delivers mentions. Reuse the running daemon when returning to this task. If a second start reports that a listener already owns the conversation, read the original daemon's output for the path. After restarting Antigravity with the same conversation ID, start the daemon again when you need Zulip. It reuses the same bot.
 
+**Antigravity CLI on Windows**
+
+The Windows listener’s PowerShell profile puts the installed daemon on your path. Start it from inside the conversation with `run_command`. Set `IsDaemon` to `true` and `WaitMsBeforeAsync` to `500`. In PowerShell, replace the example bot name and run:
+
+```powershell
+zulip-agy.exe "Compiler review"
+```
+
+Use the profile path printed by the daemon. Wait for `Listening for Zulip mentions.` before expecting a notice. Reuse the running daemon for the rest of the conversation.
+
 **Other sessions**
 
 Run the helper from this skill's directory. Claude Code and Codex supply the session ID. In Antigravity without the listener, first check that `ANTIGRAVITY_CONVERSATION_ID` contains the conversation UUID. If it does, pass `--session "antigravity:$ANTIGRAVITY_CONVERSATION_ID"`. Whenever the harness supplies no session ID, pass `--session` with an identifier you can reuse on resume.
