@@ -28,13 +28,18 @@ python zulip-enroll.py setup sean@pony-services
 
 Choose a display name that describes the session's work. Keep the profile path that enrollment prints. Pass it to the client after the subcommand, for example `zulip-client.py channels --config "$BOT_ZULIPRC"`.
 
-**Antigravity CLI on Linux**
+**Antigravity CLI on Linux and macOS**
 
-When you need a bot, check for `~/.local/share/zulip-mention-listener/current/bin/zulip-agy`. If installed, start the following command with `run_command`. Set `IsDaemon` to `true` and `WaitMsBeforeAsync` to `500`. Replace the example display name with the name for this task.
+When you need a bot, check for the launcher at the path for this host.
+
+- Linux uses `~/.local/share/zulip-mention-listener/current/bin/zulip-agy`.
+- macOS uses `~/.local/opt/zulip-mention-listener/bin/zulip-agy`.
+
+If the launcher is executable, use its absolute path in the following command. Start it with `run_command`. Set `IsDaemon` to `true` and `WaitMsBeforeAsync` to `500`. Replace the example display name with the name for this task.
 
 ```sh
 env PATH="$HOME/.agents/skills/zulip/antigravity:$PATH" \
-  "$HOME/.local/share/zulip-mention-listener/current/bin/zulip-agy" "Compiler review"
+  "/absolute/path/to/bin/zulip-agy" "Compiler review"
 ```
 
 Read the daemon output for `Zulip profile: PATH` and `Listening for Zulip mentions.`. The daemon enrolls the conversation and delivers mentions. Reuse the running daemon when returning to this task. If a second start reports that a listener already owns the conversation, read the original daemon's output for the path. After restarting Antigravity with the same conversation ID, start the daemon again when you need Zulip. It reuses the same bot.
