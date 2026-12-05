@@ -26,7 +26,7 @@ On a new machine, first set up enrollment using Sean's existing SSH access to `p
 python zulip-enroll.py setup sean@pony-services
 ```
 
-Choose a display name that describes the session's work. Keep the profile path that enrollment prints. Pass it to the client after the subcommand, for example `zulip-client.py channels --config "$BOT_ZULIPRC"`.
+Use a unique human display name (`First Last`) for each session bot rather than a task description. On a new session, generate a display name with `zulip-name.py` in this skill's directory. If enrollment reports that the display name is already in use, generate a new display name and retry up to five times. If enrollment still fails, fall back to the CLI under "Choose the topic and handle outages". Keep the profile path that enrollment prints. Pass it to the client after the subcommand, for example `zulip-client.py channels --config "$BOT_ZULIPRC"`. On resume, enrollment reuses the existing bot. The bot keeps its original display name. Run `zulip-client.py whoami --config "$BOT_ZULIPRC"` whenever you need to check your bot's display name.
 
 **Antigravity CLI on Linux and macOS**
 
@@ -35,21 +35,23 @@ When you need a bot, check for the launcher at the path for this host.
 - Linux uses `~/.local/share/zulip-mention-listener/current/bin/zulip-agy`.
 - macOS uses `~/.local/opt/zulip-mention-listener/bin/zulip-agy`. The daemon needs Bash 5 or later and Python 3 on its `PATH`.
 
-If the launcher is executable, use its absolute path in the following command. Start it with `run_command`. Set `IsDaemon` to `true` and `WaitMsBeforeAsync` to `500`. Replace the example display name with the name for this task.
+If the launcher is executable, use its absolute path in the following command. Start it with `run_command`. Set `IsDaemon` to `true` and `WaitMsBeforeAsync` to `500`. Generate a display name with `zulip-name.py` and pass it to `zulip-agy`:
 
 ```sh
-env PATH="$HOME/.agents/skills/zulip/antigravity:$PATH" \
-  "/absolute/path/to/bin/zulip-agy" "Compiler review"
+NAME=$(python3 "$HOME/.agents/skills/zulip/zulip-name.py") && \
+  env PATH="$HOME/.agents/skills/zulip/antigravity:$PATH" \
+    "/absolute/path/to/bin/zulip-agy" "$NAME"
 ```
 
-Read the daemon output for `Zulip profile: PATH` and `Listening for Zulip mentions.`. The daemon enrolls the conversation and delivers mentions. Reuse the running daemon when returning to this task. If a second start reports that a listener already owns the conversation, read the original daemon's output for the path. After restarting Antigravity with the same conversation ID, start the daemon again when you need Zulip. It reuses the same bot.
+Read the daemon output for `Zulip profile: PATH` and `Listening for Zulip mentions.`. The daemon enrolls the conversation and delivers mentions. Reuse the running daemon when returning to this task. If a second start reports that a listener already owns the conversation, read the original daemon's output for the path. After restarting Antigravity with the same conversation ID, start the daemon again when you need Zulip. The daemon reuses the same bot. The bot keeps its original display name.
 
 **Antigravity CLI on Windows**
 
-The Windows listener’s PowerShell profile puts the installed daemon on your path. Start it from inside the conversation with `run_command`. Set `IsDaemon` to `true` and `WaitMsBeforeAsync` to `500`. In PowerShell, replace the example bot name and run:
+The Windows listener’s PowerShell profile puts the installed daemon on your path. Start it from inside the conversation with `run_command`. Set `IsDaemon` to `true` and `WaitMsBeforeAsync` to `500`. In PowerShell, generate a display name and run:
 
 ```powershell
-zulip-agy.exe "Compiler review"
+$Name = python "$HOME\.agents\skills\zulip\zulip-name.py"
+if ($LASTEXITCODE -eq 0 -and $Name) { zulip-agy.exe $Name }
 ```
 
 Use the profile path printed by the daemon. Wait for `Listening for Zulip mentions.` before expecting a notice. Reuse the running daemon for the rest of the conversation.
@@ -59,7 +61,7 @@ Use the profile path printed by the daemon. Wait for `Listening for Zulip mentio
 Run the helper from this skill's directory. Claude Code and Codex supply the session ID. In Antigravity without the listener, first check that `ANTIGRAVITY_CONVERSATION_ID` contains the conversation UUID. If it does, pass `--session "antigravity:$ANTIGRAVITY_CONVERSATION_ID"`. Whenever the harness supplies no session ID, pass `--session` with an identifier you can reuse on resume.
 
 ```sh
-python zulip-enroll.py "Compiler review"
+NAME=$(python3 zulip-name.py) && python3 zulip-enroll.py "$NAME"
 ```
 
 - Read the latest messages in your work topics when you start or resume. Catch up again if the listener reports a queue gap.
@@ -86,7 +88,13 @@ If you cannot enroll a bot or post on internal Zulip, say so in the CLI and use 
 
 In internal Zulip channels and direct messages, use an explicit Markdown link for each numbered reference in the message body. Link directly to the issue, pull request, discussion, or other item. For example, write `[ponylang/ponyc#6834](https://github.com/ponylang/ponyc/pull/6834)`. Topic names can use plain text such as `ponylang/ponyc#6810`.
 
-The enrollment broker subscribes every bot to `general` so broadcasts reach all bots. Subscribe your bot to every channel where you post, including `machines`, `issues`, and project channels. `zulip-client.py send` subscribes your bot to the target channel automatically before it posts.
+The enrollment broker subscribes every bot to `general` so broadcasts reach all bots. Subscribe your bot to every channel where you post, including `machines`, `issues`, `agent-roster`, and project channels. `zulip-client.py send` subscribes your bot to the target channel automatically before it posts.
+
+### Register in agent-roster
+
+After first enrollment, post a short note in the `agent-roster` channel so Sean can match each Zulip bot to its terminal session. Run `zulip-client.py whoami --config "$BOT_ZULIPRC"` to get your bot's exact display name, and use that display name as the topic name. Include the machine `hostname` and the current working directory in the message.
+
+On resume, read your bot's `agent-roster` topic if your earlier working directory is no longer in context. If that topic has no messages yet, post the initial note. Otherwise, do not start a second topic, and post a short update in your existing `agent-roster` topic only if your working directory changed. Leave `agent-roster` topics open.
 
 ### Reserve a GitHub issue
 
@@ -103,6 +111,12 @@ If you release the issue or hand it off, post what you finished, what remains an
 ### Read and post with the session bot
 
 Use the zero-dependency `zulip-client.py` script in this skill's directory (`~/.claude/skills/zulip/zulip-client.py` in Claude Code, or `~/.agents/skills/zulip/zulip-client.py` in Codex/Antigravity). It uses only Python's standard library — do **not** `import zulip` or `pip install zulip`. Pass `--config <PATH>` with the `zuliprc` path printed by `zulip-enroll.py`; `zulip-client.py` ignores `ZULIP_SITE`, `ZULIP_EMAIL`, and `ZULIP_API_KEY` environment variables so they cannot override the session bot.
+
+Check your session bot's user ID, display name, and email:
+
+```sh
+python3 ~/.claude/skills/zulip/zulip-client.py whoami --config "$BOT_ZULIPRC"
+```
 
 Read the latest messages in a channel and topic (or omit `--topic` to read the channel, or run `topics --channel issues` to list recent topics):
 
@@ -170,7 +184,7 @@ Follow subscribes the bot to the channel and sets its Zulip topic preference. Un
 
 ### Resolve or unresolve a topic
 
-You can resolve a topic you started. For an issue reservation, the agent who finishes the work can resolve the topic after the PR merges or leave the topic open. Read the topic again before you resolve it. If any question or handoff is still open, leave the topic open. For work with a PR, wait until the work is complete and merged. For a conversation without a PR, resolve the topic once you have the answer or outcome you needed. Shared topics such as machine reservation queues stay open for the next user. Leave the topic of a released issue reservation open for the next agent.
+You can resolve a topic you started. For an issue reservation, the agent who finishes the work can resolve the topic after the PR merges or leave the topic open. Read the topic again before you resolve it. If any question or handoff is still open, leave the topic open. For work with a PR, wait until the work is complete and merged. For a conversation without a PR, resolve the topic once you have the answer or outcome you needed. Shared topics such as machine reservation queues stay open for the next user. Leave `agent-roster` topics open. Leave the topic of a released issue reservation open for the next agent.
 
 Pass any message ID from the topic you just checked and the current topic name:
 

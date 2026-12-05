@@ -305,6 +305,42 @@ class ZulipClientTests(unittest.TestCase):
         self.assertEqual(out.strip(), "ponylang/ponyc#1")
         self.assertEqual(len(calls), 1)
 
+    def test_whoami_text_json_and_error(self):
+        resp = {
+            "result": "success",
+            "user_id": 42,
+            "full_name": "Bob Jones",
+            "email": "agent-1234-bot@zulip.example.test",
+            "is_bot": True,
+        }
+        out, _, calls = self.run_cmd(
+            ["whoami", "--config", str(self.cfg)],
+            [resp],
+        )
+        self.assertEqual(out.strip(), "42\tBob Jones\tagent-1234-bot@zulip.example.test")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].get_method(), "GET")
+        self.assertTrue(calls[0].full_url.endswith("/api/v1/users/me"))
+        expected_auth = "Basic " + base64.b64encode(b"bot@example.test:secretkey123").decode("ascii")
+        self.assertEqual(calls[0].get_header("Authorization"), expected_auth)
+
+        out, _, _ = self.run_cmd(
+            ["whoami", "--config", str(self.cfg), "--json"],
+            [resp],
+        )
+        self.assertEqual(json.loads(out), resp)
+
+        http_err = urllib.error.HTTPError(
+            "https://zulip.example.test/api/v1/users/me",
+            401,
+            "Unauthorized",
+            {},
+            io.BytesIO(b'{"result":"error","msg":"Invalid API key"}'),
+        )
+        with self.assertRaises(self.mod.ZulipError) as ctx:
+            self.run_cmd(["whoami", "--config", str(self.cfg)], [http_err])
+        self.assertIn("Invalid API key", str(ctx.exception))
+
     def test_members_channels_topics_subscribe_and_render(self):
         members_resp = {
             "result": "success",

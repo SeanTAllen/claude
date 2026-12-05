@@ -328,6 +328,14 @@ def cmd_subscribe(args, opener=urllib.request.urlopen):
     )
 
 
+def cmd_whoami(args, opener=urllib.request.urlopen):
+    data = api_request(args.config, "GET", "users/me", opener=opener)
+    if args.json:
+        print(json.dumps(data, indent=2, sort_keys=True))
+        return
+    print(f"{data['user_id']}\t{data['full_name']}\t{data['email']}")
+
+
 def cmd_members(args, opener=urllib.request.urlopen):
     data = api_request(args.config, "GET", "users", opener=opener)
     members = data.get("members") or []
@@ -440,6 +448,10 @@ def build_parser():
     p_sub.add_argument("--description", help="Description when creating a new channel.")
     p_sub.add_argument("--principals", type=int, nargs="+", help="Numeric user IDs to subscribe.")
     p_sub.set_defaults(func=cmd_subscribe)
+
+    p_whoami = sub.add_parser("whoami", help="Show the configured account's user ID, display name, and email.")
+    add_common_args(p_whoami)
+    p_whoami.set_defaults(func=cmd_whoami)
 
     p_mem = sub.add_parser("members", help="List users and numeric user IDs on the server.")
     add_common_args(p_mem)
