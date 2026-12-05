@@ -1,6 +1,6 @@
 # Pony profile
 
-If a ponyc checkout is neither on `main` nor on your own branch, stop and ask Sean. A working ponyc checkout needs the vendored LLVM submodule. Never clone ponyc to get around an occupied checkout or create a worktree for it, including through a subagent's worktree isolation option.
+If a ponyc checkout is neither on `main` nor on your own branch, stop and ask Sean. Building LLVM from scratch takes a long time and uses substantial CPU and memory. Never clone ponyc to get around an occupied checkout or create a worktree for it, including through a subagent's worktree isolation option.
 
 Repositories in the `ponylang` and `seantallen-org` organizations allow only squash merges. After the PR has merged, use `git branch -D` to remove the local branch. Git can report that a squash-merged branch still has unmerged commits.
 
