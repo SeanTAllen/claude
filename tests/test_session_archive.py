@@ -54,6 +54,16 @@ class SessionArchiveTest(unittest.TestCase):
             archive.main()
         return output.getvalue()
 
+    def patch_recursive_json(self):
+        real_loads = json.loads
+
+        def recursive_loads(text):
+            if (b'trigger_recursion' if isinstance(text, bytes) else 'trigger_recursion') in text:
+                raise RecursionError('deeply nested')
+            return real_loads(text)
+
+        return patch.object(native.json, 'loads', side_effect=recursive_loads)
+
     def claude(self):
         root = self.a / '.claude/projects/-repo'
         root.mkdir(parents=True)
@@ -278,6 +288,711 @@ class SessionArchiveTest(unittest.TestCase):
         self.assertNotIn('history_base', rows[0]['payload'])
         self.assertEqual([r['payload'].get('model') for r in rows], [None, 'old', 'new'])
         self.assertNotIn(b'unrelated later turn', restored.read_bytes())
+
+    def test_homes_env_overrides_and_empty_fallback(self):
+        custom_claude = self.base / 'custom-claude'
+        custom_codex = self.base / 'custom-codex'
+        with patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(custom_claude), 'CODEX_HOME': str(custom_codex)}):
+            resolved = native.homes()
+        self.assertEqual(resolved['claude'], custom_claude)
+        self.assertEqual(resolved['codex'], custom_codex)
+
+        self.claude()
+        with patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': '', 'CODEX_HOME': ''}):
+            resolved = native.homes()
+            self.assertEqual(resolved['claude'], self.a / '.claude')
+            self.assertEqual(resolved['codex'], self.a / '.codex')
+            self.command('save', UID)
+        self.assertIn(UID + '\tclaude\t', self.command('list'))
+
+    def test_codex_dual_session_meta_and_invalid_first_meta(self):
+        root = self.a / '.codex'
+        folder = root / 'sessions/2026/12/01'
+        folder.mkdir(parents=True)
+        rollout = folder / f'rollout-2026-12-01T12-34-56-{UID}.jsonl'
+        rollout.write_text('\n'.join(json.dumps(row) for row in [
+            {'type': 'session_meta', 'payload': {'id': UID, 'cwd': '/child'}},
+            {'type': 'session_meta', 'payload': {'id': CHILD, 'cwd': '/parent'}},
+            {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+        ]) + '\n', encoding='utf-8')
+        self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', 'high', '/child'))
+        self.command('save', UID)
+        self.at(self.b)
+        output = self.command('restore', UID)
+        self.assertIn("Source working directory: '/child'", output)
+        self.at(self.a)
+
+        for payload in (
+            {'id': UID, 'cwd': ''},
+            {'id': UID, 'cwd': '   '},
+            {'id': UID, 'cwd': 123},
+            {'id': UID, 'cwd': None},
+            {'id': UID},
+        ):
+            with self.subTest(meta_payload=payload):
+                rollout.write_text('\n'.join(json.dumps(row) for row in [
+                    {'type': 'session_meta', 'payload': payload},
+                    {'type': 'session_meta', 'payload': {'id': CHILD, 'cwd': '/parent'}},
+                    {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+                ]) + '\n', encoding='utf-8')
+                self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', 'high', None))
+
+        rollout.write_text('\n'.join(json.dumps(row) for row in [
+            {'type': 'turn_context', 'payload': {'id': UID, 'model': 'gpt-6.2', 'effort': 'high', 'cwd': '/newer'}},
+            {'type': 'session_meta', 'payload': {'id': UID, 'cwd': '/initial'}},
+        ]) + '\n', encoding='utf-8')
+        with self.assertRaisesRegex(native.ArchiveError, 'Missing rollout metadata'):
+            native.rollout_header(rollout)
+        with self.assertRaisesRegex(native.ArchiveError, 'does not match'):
+            native.native_settings('codex', UID, rollout, root)
+        with self.assertRaisesRegex(native.ArchiveError, 'Missing rollout metadata'):
+            self.command('save', UID)
+
+        bad_cases = (
+            (
+                [
+                    {'type': 'session_meta', 'payload': {'id': CHILD, 'cwd': '/other'}},
+                    {'type': 'session_meta', 'payload': {'id': UID, 'cwd': '/parent'}},
+                ],
+                'Rollout identity differs',
+            ),
+            (
+                [
+                    {'type': 'session_meta', 'payload': {'id': None, 'cwd': '/other'}},
+                    {'type': 'session_meta', 'payload': {'id': UID, 'cwd': '/parent'}},
+                ],
+                'Rollout identity differs',
+            ),
+            (
+                [
+                    {'type': 'session_meta', 'payload': None},
+                    {'type': 'session_meta', 'payload': {'id': UID, 'cwd': '/parent'}},
+                ],
+                'Missing rollout metadata',
+            ),
+            (
+                [
+                    {'type': 'session_meta', 'payload': []},
+                    {'type': 'session_meta', 'payload': {'id': UID, 'cwd': '/parent'}},
+                ],
+                'Missing rollout metadata',
+            ),
+            (
+                [
+                    {'type': 'session_meta', 'payload': 'not-a-dict'},
+                    {'type': 'session_meta', 'payload': {'id': UID, 'cwd': '/parent'}},
+                ],
+                'Missing rollout metadata',
+            ),
+            (
+                [
+                    {'type': 'session_meta'},
+                    {'type': 'session_meta', 'payload': {'id': UID, 'cwd': '/parent'}},
+                ],
+                'Missing rollout metadata',
+            ),
+            (
+                [
+                    {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+                ],
+                'Missing rollout metadata',
+            ),
+        )
+        for rows, save_pattern in bad_cases:
+            with self.subTest(first_row=rows[0]):
+                rollout.write_text('\n'.join(json.dumps(row) for row in rows) + '\n', encoding='utf-8')
+                with self.assertRaisesRegex(native.ArchiveError, 'does not match'):
+                    native.native_settings('codex', UID, rollout, root)
+                with self.assertRaisesRegex(native.ArchiveError, save_pattern):
+                    self.command('save', UID)
+
+        for raw, pattern in (
+            ('', 'Missing rollout metadata'),
+            ('{broken\n', 'Incomplete or invalid JSON record'),
+            ('123\n', 'Invalid record'),
+            ('[]\n', 'Invalid record'),
+        ):
+            with self.subTest(raw=raw):
+                rollout.write_text(raw, encoding='utf-8')
+                with self.assertRaisesRegex(native.ArchiveError, pattern):
+                    native.rollout_header(rollout)
+                with self.assertRaisesRegex(native.ArchiveError, pattern):
+                    self.command('save', UID)
+
+        rollout.write_text('{"trigger_recursion": 1}\n', encoding='utf-8')
+        with self.patch_recursive_json():
+            with self.assertRaisesRegex(native.ArchiveError, 'Incomplete or invalid JSON record'):
+                native.rollout_header(rollout)
+            with self.assertRaisesRegex(native.ArchiveError, 'Incomplete or invalid JSON record'):
+                self.command('save', UID)
+
+        rollout.write_text(
+            json.dumps({'type': 'session_meta', 'payload': {'id': CHILD, 'cwd': '/other'}}) + '\n{broken\n',
+            encoding='utf-8',
+        )
+        with self.assertRaisesRegex(native.ArchiveError, 'does not match'):
+            native.native_settings('codex', UID, rollout, root)
+
+        rollout.write_text(
+            json.dumps({'type': 'session_meta', 'payload': {'id': UID, 'cwd': '/child'}})
+            + '\n{"trigger_recursion": 1}\n',
+            encoding='utf-8',
+        )
+        with self.patch_recursive_json():
+            with self.assertRaisesRegex(native.ArchiveError, 'Incomplete or invalid JSON record'):
+                native.native_settings('codex', UID, rollout, root)
+
+    def test_codex_discover_and_standalone_reject_non_regular(self):
+        root = self.a / '.codex'
+        folder = root / 'sessions/2026/12/01'
+        folder.mkdir(parents=True)
+        rollout = folder / f'rollout-2026-12-01T12-34-56-{UID}.jsonl'
+        rollout.mkdir()
+        scratch = self.base / 'scratch'
+        scratch.mkdir()
+        with self.assertRaisesRegex(native.ArchiveError, 'Expected a regular file'):
+            self.command('save', UID)
+        with self.assertRaisesRegex(native.ArchiveError, 'Expected a regular file'):
+            native.standalone_rollout(root, rollout, scratch, {})
+
+    def test_codex_discover_and_standalone_reject_symlinks(self):
+        root = self.a / '.codex'
+        folder = root / 'sessions/2026/12/01'
+        folder.mkdir(parents=True)
+        scratch = self.base / 'scratch'
+        scratch.mkdir()
+        rollout = folder / f'rollout-2026-12-01T12-34-56-{UID}.jsonl'
+        rollout.write_text('\n'.join(json.dumps(row) for row in [
+            {'type': 'session_meta', 'payload': {'id': UID, 'cwd': '/repo'}},
+            {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+        ]) + '\n', encoding='utf-8')
+        outside = self.base / 'outside.jsonl'
+        outside.write_text('not-json\n', encoding='utf-8')
+        child_link = folder / f'rollout-2026-12-01T12-34-56-{CHILD}.jsonl'
+        try:
+            child_link.symlink_to(outside)
+        except OSError as exc:
+            self.skipTest(f'symlinks unavailable: {exc}')
+        with contextlib.closing(sqlite3.connect(root / 'state_5.sqlite')) as db, db:
+            db.execute('create table thread_spawn_edges(parent_thread_id text,child_thread_id text)')
+            db.execute('insert into thread_spawn_edges values (?,?)', (UID, CHILD))
+        with self.assertRaisesRegex(native.ArchiveError, 'Refusing a redirected path'):
+            self.command('save', UID)
+        with self.assertRaisesRegex(native.ArchiveError, 'Refusing a redirected path'):
+            native.standalone_rollout(root, child_link, scratch, {})
+
+        child_link.unlink()
+        child_link.symlink_to(self.base / 'missing.jsonl')
+        with self.assertRaisesRegex(native.ArchiveError, 'Refusing a redirected path'):
+            self.command('save', UID)
+        with self.assertRaisesRegex(native.ArchiveError, 'Refusing a redirected path'):
+            native.standalone_rollout(root, child_link, scratch, {})
+
+    def test_codex_standalone_rollout_malformed_inputs(self):
+        root = self.a / '.codex'
+        folder = root / 'sessions/2026/12/01'
+        folder.mkdir(parents=True)
+        scratch = self.base / 'scratch'
+        scratch.mkdir()
+
+        def record(ordinal, kind, **payload):
+            return (json.dumps({'ordinal': ordinal, 'type': kind, 'payload': payload}) + '\n').encode()
+
+        def history(uid):
+            return folder / f'rollout-2026-12-01T12-34-56-{uid}.jsonl'
+
+        for bad_base, pattern in (
+            (True, 'Invalid Codex history prefix boundary'),
+            ([], 'Invalid Codex history prefix boundary'),
+            ('bad', 'Invalid Codex history prefix boundary'),
+            ({}, 'Invalid Codex history prefix thread ID'),
+            ({'thread_id': 'not-a-uuid'}, 'Invalid Codex history prefix thread ID'),
+            ({'thread_id': CHILD}, 'Invalid Codex history prefix boundary'),
+            ({'thread_id': CHILD, 'end_byte_offset': 10}, 'Invalid Codex history prefix boundary'),
+            ({'thread_id': CHILD, 'end_byte_offset': True, 'end_ordinal_exclusive': 2}, 'Invalid Codex history prefix boundary'),
+            ({'thread_id': CHILD, 'end_byte_offset': 0, 'end_ordinal_exclusive': 2}, 'Invalid Codex history prefix boundary'),
+            ({'thread_id': CHILD, 'end_byte_offset': 10, 'end_ordinal_exclusive': True}, 'Invalid Codex history prefix boundary'),
+            ({'thread_id': CHILD, 'end_byte_offset': 10, 'end_ordinal_exclusive': 0}, 'Invalid Codex history prefix boundary'),
+        ):
+            with self.subTest(bad_base=bad_base):
+                history(UID).write_bytes(
+                    record(0, 'session_meta', id=UID, history_base=bad_base)
+                    + record(1, 'turn_context', model='gpt-6.2', effort='high')
+                )
+                with self.assertRaisesRegex(native.ArchiveError, pattern):
+                    self.command('save', UID)
+
+        prefix = record(0, 'session_meta', id=CHILD) + record(1, 'turn_context', model='old', effort='high')
+        base = dict(thread_id=CHILD, end_byte_offset=len(prefix), end_ordinal_exclusive=2)
+        for bad_segment, pattern in (
+            (b'not-json\n', 'Incomplete or invalid JSON record'),
+            (b'123\n', 'Invalid record'),
+            ((json.dumps({'ordinal': True, 'type': 'turn_context', 'payload': {'model': 'old', 'effort': 'high'}}) + '\n').encode(),
+             'Non-contiguous Codex history ordinals'),
+        ):
+            with self.subTest(bad_segment=bad_segment):
+                bad_prefix = record(0, 'session_meta', id=CHILD) + bad_segment
+                history(CHILD).write_bytes(bad_prefix)
+                bad_base = dict(thread_id=CHILD, end_byte_offset=len(bad_prefix), end_ordinal_exclusive=2)
+                history(UID).write_bytes(
+                    record(2, 'session_meta', id=UID, history_base=bad_base)
+                    + record(3, 'turn_context', model='new', effort='high')
+                )
+                with self.assertRaisesRegex(native.ArchiveError, pattern):
+                    self.command('save', UID)
+
+        bad_prefix = record(0, 'session_meta', id=CHILD) + b'{"trigger_recursion": 1}\n'
+        history(CHILD).write_bytes(bad_prefix)
+        bad_base = dict(thread_id=CHILD, end_byte_offset=len(bad_prefix), end_ordinal_exclusive=2)
+        history(UID).write_bytes(
+            record(2, 'session_meta', id=UID, history_base=bad_base)
+            + record(3, 'turn_context', model='new', effort='high')
+        )
+        with self.patch_recursive_json():
+            with self.assertRaisesRegex(native.ArchiveError, 'Incomplete or invalid JSON record'):
+                self.command('save', UID)
+
+        history(CHILD).write_bytes((json.dumps({'ordinal': 0, 'type': 'session_meta', 'payload': None}) + '\n').encode())
+        history(UID).write_bytes(
+            record(2, 'session_meta', id=UID, history_base=base)
+            + record(3, 'turn_context', model='new', effort='high')
+        )
+        with self.assertRaisesRegex(native.ArchiveError, 'Missing rollout metadata'):
+            self.command('save', UID)
+
+        history(CHILD).unlink()
+        decoy = folder / f'rollout-0000-bad-{CHILD}.jsonl'
+        decoy_bytes = (
+            (json.dumps({'ordinal': 0, 'type': 'session_meta', 'payload': {}}) + '\n').encode()
+            + record(1, 'turn_context', model='wrong', effort='low')
+        )
+        decoy.write_bytes(decoy_bytes)
+        decoy_base = dict(thread_id=CHILD, end_byte_offset=len(decoy_bytes), end_ordinal_exclusive=2)
+        history(UID).write_bytes(
+            record(2, 'session_meta', id=UID, history_base=decoy_base)
+            + record(3, 'turn_context', model='new', effort='high')
+        )
+        with self.assertRaisesRegex(native.ArchiveError, 'Missing Codex history prefix'):
+            self.command('save', UID)
+
+        history(CHILD).write_bytes(prefix)
+        history(UID).write_bytes(
+            record(2, 'session_meta', id=UID, history_base=base)
+            + record(3, 'turn_context', model='new', effort='high')
+        )
+        flattened = native.standalone_rollout(root, history(UID), scratch, {})
+        self.assertEqual(native.native_settings('codex', UID, flattened, root), ('new', 'high', None))
+        self.assertNotIn(b'wrong', flattened.read_bytes())
+
+        non_rollout = folder / f'rollout-0000-bad-{UID}.jsonl'
+        non_rollout.write_bytes(
+            (json.dumps({'ordinal': 2, 'type': 'session_meta', 'payload': {'history_base': base}}) + '\n').encode()
+            + record(3, 'turn_context', model='new', effort='high')
+        )
+        with self.assertRaisesRegex(native.ArchiveError, 'wrong thread ID'):
+            native.standalone_rollout(root, non_rollout, scratch, {})
+
+    def test_resume_args_rejects_unsafe_models(self):
+        self.assertEqual(
+            native.resume_args('codex', UID, 'anthropic/claude-opus-4-6[1m]', 'high'),
+            ['codex', 'resume', UID, '--model', 'anthropic/claude-opus-4-6[1m]', '-c', 'model_reasoning_effort="high"'],
+        )
+        for bad_model in (
+            None,
+            123,
+            '',
+            '   ',
+            '-flag',
+            ' -flag',
+            ' gpt-6.2 ',
+            'gpt-6.2 ',
+            'gpt-6.2\n',
+            'a\x00b',
+            'a\x1fb',
+            'a\x7fb',
+            'a\x85b',
+            'a\x9bb',
+            'a\x9fb',
+            'a\u2028b',
+            'a\u2029b',
+            'a\u061cb',
+            'a\u200eb',
+            'a\u200fb',
+            'a\u202ab',
+            'a\u202eb',
+            'a\u2066b',
+            'a\u2069b',
+            'a\ud800b',
+            'a\udfffb',
+            'x\u2018y',
+            'x\u2019; calc; \u2018',
+            'x\u201ay',
+            'x\u201by',
+        ):
+            with self.subTest(bad_model=bad_model):
+                with self.assertRaisesRegex(native.ArchiveError, 'Invalid model'):
+                    native.resume_args('codex', UID, bad_model, 'high')
+
+    def test_codex_effort_precedence_clearing_and_malformed_records(self):
+        root = self.a / '.codex'
+        folder = root / 'sessions/2026/12/01'
+        folder.mkdir(parents=True)
+        rollout = folder / f'rollout-2026-12-01T12-34-56-{UID}.jsonl'
+        header = {'type': 'session_meta', 'payload': {'id': UID, 'cwd': '/repo'}}
+
+        def write_rollout(*rows):
+            rollout.write_text('\n'.join(json.dumps(row) for row in (header, *rows)) + '\n', encoding='utf-8')
+
+        write_rollout(
+            {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+            {'type': 'event_msg', 'payload': {
+                'type': 'thread_settings_applied',
+                'thread_settings': {
+                    'model': 'gpt-6.2',
+                    'collaboration_mode': {'settings': {'reasoning_effort': None}},
+                },
+            }},
+        )
+        self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', None, '/repo'))
+        with self.assertRaisesRegex(native.ArchiveError, 'Supply --effort'):
+            self.command('save', UID)
+
+        for next_model in ('gpt-6.3', 'gpt-6.2'):
+            with self.subTest(record='thread_settings_applied', next_model=next_model):
+                write_rollout(
+                    {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+                    {'type': 'event_msg', 'payload': {
+                        'type': 'thread_settings_applied',
+                        'thread_settings': {'model': next_model},
+                    }},
+                )
+                self.assertEqual(native.native_settings('codex', UID, rollout, root), (next_model, None, '/repo'))
+
+            with self.subTest(record='turn_context', next_model=next_model):
+                write_rollout(
+                    {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+                    {'type': 'turn_context', 'payload': {'model': next_model}},
+                )
+                self.assertEqual(native.native_settings('codex', UID, rollout, root), (next_model, None, '/repo'))
+
+        write_rollout(
+            {'type': 'turn_context', 'payload': {'model': ' gpt-6.2 ', 'effort': ' high ', 'cwd': ' /spaced dir '}},
+        )
+        self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', 'high', ' /spaced dir '))
+
+        write_rollout(
+            {'type': 'turn_context', 'payload': {'model': ' -flag', 'effort': 'high'}},
+        )
+        model, effort, _ = native.native_settings('codex', UID, rollout, root)
+        self.assertEqual((model, effort), ('-flag', 'high'))
+        with self.assertRaisesRegex(native.ArchiveError, 'Invalid model'):
+            native.resume_args('codex', UID, model, effort)
+
+        write_rollout(
+            {'type': 'turn_context', 'payload': {'model': 'gpt-6.3\n', 'effort': 'high'}},
+        )
+        with self.assertRaisesRegex(native.ArchiveError, 'Invalid model'):
+            self.command('save', UID)
+
+        write_rollout(
+            {'type': 'turn_context', 'payload': {'model': 'gpt-6.3', 'effort': 'low\r\n'}},
+        )
+        with self.assertRaisesRegex(native.ArchiveError, 'Invalid codex reasoning effort'):
+            self.command('save', UID)
+
+        write_rollout(
+            {'type': 'turn_context', 'payload': {
+                'model': 'gpt-6.2',
+                'collaboration_mode': {'settings': {'reasoning_effort': 'xhigh'}},
+            }},
+        )
+        self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', 'xhigh', '/repo'))
+
+        write_rollout(
+            {'type': 'event_msg', 'payload': {
+                'type': 'thread_settings_applied',
+                'thread_settings': {
+                    'model': 'gpt-6.2',
+                    'collaboration_mode': {'settings': {'reasoning_effort': ' medium '}},
+                },
+            }},
+        )
+        self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', 'medium', '/repo'))
+
+        write_rollout(
+            {'type': 'event_msg', 'payload': {
+                'type': 'thread_settings_applied',
+                'thread_settings': {'model': 'gpt-6.2', 'effort': 'low'},
+            }},
+        )
+        self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', 'low', '/repo'))
+
+        for precedence_row, expected_effort in (
+            (
+                {'type': 'event_msg', 'payload': {
+                    'type': 'thread_settings_applied',
+                    'thread_settings': {
+                        'model': 'gpt-6.2',
+                        'reasoning_effort': 'xhigh',
+                        'effort': 'low',
+                        'collaboration_mode': {'settings': {'reasoning_effort': 'medium'}},
+                    },
+                }},
+                'xhigh',
+            ),
+            (
+                {'type': 'event_msg', 'payload': {
+                    'type': 'thread_settings_applied',
+                    'thread_settings': {
+                        'model': 'gpt-6.2',
+                        'effort': 'low',
+                        'collaboration_mode': {'settings': {'reasoning_effort': 'medium'}},
+                    },
+                }},
+                'low',
+            ),
+            (
+                {'type': 'turn_context', 'payload': {
+                    'model': 'gpt-6.2',
+                    'reasoning_effort': 'xhigh',
+                    'effort': 'low',
+                    'collaboration_mode': {'settings': {'reasoning_effort': 'medium'}},
+                }},
+                'low',
+            ),
+            (
+                {'type': 'turn_context', 'payload': {
+                    'model': 'gpt-6.2',
+                    'reasoning_effort': None,
+                    'collaboration_mode': {'settings': {'reasoning_effort': 'medium'}},
+                }},
+                'medium',
+            ),
+        ):
+            with self.subTest(precedence_row=precedence_row):
+                write_rollout(precedence_row)
+                self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', expected_effort, '/repo'))
+
+        for bad_primary in (None, '', '   ', 123):
+            with self.subTest(record='turn_context', bad_primary=bad_primary):
+                write_rollout(
+                    {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+                    {'type': 'turn_context', 'payload': {
+                        'model': 'gpt-6.2',
+                        'effort': bad_primary,
+                        'collaboration_mode': {'settings': {'reasoning_effort': 'high'}},
+                    }},
+                )
+                self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', None, '/repo'))
+
+            with self.subTest(record='thread_settings_applied', bad_primary=bad_primary):
+                write_rollout(
+                    {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+                    {'type': 'event_msg', 'payload': {
+                        'type': 'thread_settings_applied',
+                        'thread_settings': {
+                            'model': 'gpt-6.2',
+                            'reasoning_effort': bad_primary,
+                            'effort': 'high',
+                            'collaboration_mode': {'settings': {'reasoning_effort': 'high'}},
+                        },
+                    }},
+                )
+                self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', None, '/repo'))
+
+            with self.subTest(record='thread_settings_effort_shadows_collab', bad_primary=bad_primary):
+                write_rollout(
+                    {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+                    {'type': 'event_msg', 'payload': {
+                        'type': 'thread_settings_applied',
+                        'thread_settings': {
+                            'effort': bad_primary,
+                            'collaboration_mode': {'settings': {'reasoning_effort': 'high'}},
+                        },
+                    }},
+                )
+                self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', None, '/repo'))
+
+            for collab_clear in (
+                {'type': 'turn_context', 'payload': {'collaboration_mode': {'settings': {'reasoning_effort': bad_primary}}}},
+                {'type': 'event_msg', 'payload': {
+                    'type': 'thread_settings_applied',
+                    'thread_settings': {'collaboration_mode': {'settings': {'reasoning_effort': bad_primary}}},
+                }},
+            ):
+                with self.subTest(collab_clear=collab_clear):
+                    write_rollout(
+                        {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+                        collab_clear,
+                    )
+                    self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', None, '/repo'))
+
+            for effort_clear in (
+                {'type': 'turn_context', 'payload': {'effort': bad_primary}},
+                {'type': 'turn_context', 'payload': {'model': None, 'effort': bad_primary}},
+                {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': {'reasoning_effort': bad_primary}}},
+                {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': {'model': None, 'reasoning_effort': bad_primary}}},
+                {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': {'effort': bad_primary}}},
+            ):
+                with self.subTest(effort_clear=effort_clear):
+                    write_rollout(
+                        {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+                        effort_clear,
+                    )
+                    self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', None, '/repo'))
+
+        for effort_only in (
+            {'type': 'turn_context', 'payload': {'effort': 'low'}},
+            {'type': 'turn_context', 'payload': {'model': None, 'effort': ' low '}},
+            {'type': 'turn_context', 'payload': {'collaboration_mode': {'settings': {'reasoning_effort': 'low'}}}},
+            {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': {'reasoning_effort': 'low'}}},
+            {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': {'model': None, 'reasoning_effort': 'low'}}},
+            {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': {'effort': 'low'}}},
+            {'type': 'event_msg', 'payload': {
+                'type': 'thread_settings_applied',
+                'thread_settings': {'collaboration_mode': {'settings': {'reasoning_effort': 'low'}}},
+            }},
+        ):
+            with self.subTest(effort_only=effort_only):
+                write_rollout(
+                    {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high'}},
+                    effort_only,
+                )
+                self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', 'low', '/repo'))
+
+        write_rollout(
+            {'type': 'turn_context', 'payload': {'model': 'gpt-6.2', 'effort': 'high', 'cwd': '/work'}},
+            {'type': 'event_msg', 'payload': {
+                'type': 'thread_settings_applied',
+                'thread_settings': {'cwd': ' /settings dir '},
+            }},
+            {'type': 'turn_context', 'payload': {}},
+            {'type': 'turn_context', 'payload': None},
+            {'type': 'turn_context', 'payload': []},
+            {'type': 'turn_context', 'payload': 'not-a-dict'},
+            {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied'}},
+            {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': None}},
+            {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': []}},
+            {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': 'not-a-dict'}},
+            {'type': 'event_msg', 'payload': {
+                'type': 'agent_message',
+                'thread_settings': {'model': 'wrong', 'reasoning_effort': 'low', 'cwd': '/bad'},
+            }},
+            {'type': 'response_item', 'payload': {'model': 'wrong', 'effort': 'low', 'cwd': '/bad'}},
+            {'type': 'turn_context', 'payload': {'model': 123, 'effort': 'low', 'cwd': '/bad'}},
+            {'type': 'turn_context', 'payload': {'model': '', 'effort': 'low', 'cwd': '/bad'}},
+            {'type': 'turn_context', 'payload': {'model': '   ', 'effort': 'low', 'cwd': '/bad'}},
+            {'type': 'turn_context', 'payload': {'cwd': 123}},
+            {'type': 'turn_context', 'payload': {'cwd': ''}},
+            {'type': 'turn_context', 'payload': {'cwd': '   '}},
+            {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': {'cwd': 123}}},
+            {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': {'cwd': ''}}},
+            {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied', 'thread_settings': {'cwd': '   '}}},
+            {'type': 'turn_context', 'payload': {'collaboration_mode': 'not-a-dict'}},
+            {'type': 'turn_context', 'payload': {'collaboration_mode': {'settings': 'not-a-dict'}}},
+            {'type': 'turn_context', 'payload': {'collaboration_mode': {'settings': {'mode': 'default'}}}},
+            {'type': 'event_msg', 'payload': {
+                'type': 'thread_settings_applied',
+                'thread_settings': {'collaboration_mode': {'settings': {'mode': 'default'}}},
+            }},
+        )
+        self.assertEqual(native.native_settings('codex', UID, rollout, root), ('gpt-6.2', 'high', ' /settings dir '))
+
+    def test_claude_settings_validation_and_whitespace(self):
+        root = self.a / '.claude'
+        project = root / 'projects/-repo'
+        project.mkdir(parents=True)
+        transcript = project / (UID + '.jsonl')
+
+        def write_transcript(*rows):
+            transcript.write_text('\n'.join(json.dumps(row) for row in rows) + '\n', encoding='utf-8')
+
+        write_transcript(
+            {'sessionId': UID, 'type': 'assistant', 'cwd': ' /spaced dir ', 'effort': ' high ',
+             'message': {'model': ' claude-opus-4-6 '}},
+            {'sessionId': UID, 'type': 'assistant', 'isSidechain': True, 'cwd': '/worktree', 'effort': 'low',
+             'message': {'model': 'claude-haiku-4-5'}},
+            {'sessionId': UID, 'type': 'assistant', 'cwd': 123, 'message': {'model': 123}},
+            {'sessionId': UID, 'type': 'assistant', 'cwd': '', 'message': {'model': ''}},
+            {'sessionId': UID, 'type': 'assistant', 'cwd': '   ', 'message': {'model': '   '}},
+            {'sessionId': UID, 'type': 'assistant', 'message': {'model': '<synthetic>'}},
+            {'sessionId': UID, 'type': 'assistant', 'message': {'model': ' <synthetic>'}},
+            {'sessionId': UID, 'type': 'assistant', 'message': None},
+            {'sessionId': UID, 'type': 'assistant', 'message': []},
+            {'sessionId': UID, 'type': 'assistant', 'message': 'not-a-dict'},
+        )
+        self.assertEqual(native.native_settings('claude', UID, transcript, root), ('claude-opus-4-6', 'high', ' /spaced dir '))
+
+        for bad_effort in (None, '', '   ', 123):
+            with self.subTest(bad_effort=bad_effort):
+                write_transcript(
+                    {'sessionId': UID, 'type': 'assistant', 'cwd': '/repo', 'effort': 'high',
+                     'message': {'model': 'claude-opus-4-6'}},
+                    {'sessionId': UID, 'type': 'assistant', 'effort': bad_effort,
+                     'message': {'model': 'claude-opus-4-6'}},
+                )
+                self.assertEqual(native.native_settings('claude', UID, transcript, root), ('claude-opus-4-6', None, '/repo'))
+                with self.assertRaisesRegex(native.ArchiveError, 'Supply --effort'):
+                    self.command('save', UID)
+
+    def test_agy_settings_planner_response_and_summaries_validation(self):
+        root = self.a / '.gemini/antigravity-cli'
+        primary = root / 'conversations' / (UID + '.db')
+        transcript = root / 'brain' / UID / '.system_generated/logs/transcript.jsonl'
+        transcript.parent.mkdir(parents=True)
+
+        def write_transcript(*rows):
+            transcript.write_text('\n'.join(json.dumps(row) for row in rows) + '\n', encoding='utf-8')
+
+        write_transcript(
+            {'type': 'PLANNER_RESPONSE', 'model': ' gemini-4-neon-high '},
+            {'type': 'USER_INPUT', 'model': 'gemini-4-neon-low'},
+            {'type': 'TOOL_RESULT', 'model': 'claude-opus-5-5-medium'},
+            {'type': 'PLANNER_RESPONSE', 'model': ''},
+            {'type': 'PLANNER_RESPONSE', 'model': '   '},
+            {'type': 'PLANNER_RESPONSE', 'model': 123},
+        )
+        self.assertEqual(native.native_settings('agy', UID, primary, root), ('gemini-4-neon-high', 'high', None))
+
+        write_transcript(
+            {'type': 'USER_INPUT', 'model': 'gemini-4-neon-high'},
+            {'type': 'GENERIC', 'model': 'claude-opus-5-5-low'},
+        )
+        self.assertEqual(native.native_settings('agy', UID, primary, root), (None, None, None))
+
+        write_transcript(
+            {'type': 'PLANNER_RESPONSE', 'model': 'gemini-4-neon-xhigh'},
+            {'type': 'PLANNER_RESPONSE', 'model': 'gemini-pro-orchestrator-neon'},
+        )
+        self.assertEqual(native.native_settings('agy', UID, primary, root), ('gemini-pro-orchestrator-neon', None, None))
+
+        summaries = root / 'conversation_summaries.db'
+        with contextlib.closing(sqlite3.connect(summaries)) as db, db:
+            pass
+        self.assertEqual(native.native_settings('agy', UID, primary, root), ('gemini-pro-orchestrator-neon', None, None))
+
+        with contextlib.closing(sqlite3.connect(summaries)) as db, db:
+            db.execute('create table conversation_summaries(conversation_id text primary key)')
+            db.execute('insert into conversation_summaries values (?)', (UID,))
+        self.assertEqual(native.native_settings('agy', UID, primary, root), ('gemini-pro-orchestrator-neon', None, None))
+
+        with contextlib.closing(sqlite3.connect(summaries)) as db, db:
+            db.execute('drop table conversation_summaries')
+            db.execute('create table conversation_summaries(conversation_id text primary key, workspace_uris text)')
+            db.execute('insert into conversation_summaries values (?, ?)', (UID, '[123]'))
+        self.assertEqual(native.native_settings('agy', UID, primary, root), ('gemini-pro-orchestrator-neon', None, None))
+
+        with contextlib.closing(sqlite3.connect(summaries)) as db, db:
+            db.execute(
+                'update conversation_summaries set workspace_uris=? where conversation_id=?',
+                ('["trigger_recursion"]', UID),
+            )
+        with self.patch_recursive_json():
+            self.assertEqual(native.native_settings('agy', UID, primary, root), ('gemini-pro-orchestrator-neon', None, None))
+
+        with contextlib.closing(sqlite3.connect(summaries)) as db, db:
+            db.execute('update conversation_summaries set workspace_uris=? where conversation_id=?', ('["file:///repo"]', UID))
+        self.assertEqual(native.native_settings('agy', UID, primary, root), ('gemini-pro-orchestrator-neon', None, 'file:///repo'))
 
 
 if __name__ == '__main__':
