@@ -209,7 +209,30 @@ def enroll(prefix, name, session_id):
         print(profile)
 
 
+def packaged_client():
+    suffix = ".exe" if os.name == "nt" else ""
+    name = "zulip-enroll" + suffix
+    entries = [Path(entry.strip('"') if os.name == "nt" else entry) for entry in os.get_exec_path()]
+    directories = [path for path in entries if path.is_absolute()]
+    if sys.platform == "darwin":
+        directories.append(Path.home() / ".local/opt/zulip-mention-listener/bin")
+    elif sys.platform.startswith("linux"):
+        directories.append(Path.home() / ".local/share/zulip-mention-listener/current/bin")
+    for directory in directories:
+        executable = directory / name
+        listener = directory / ("zulip-mention-listener" + suffix)
+        if executable.is_file() and listener.is_file():
+            return executable
+    return None
+
+
 def main(argv):
+    executable = packaged_client()
+    if executable is not None:
+        if os.name == "nt":
+            raise SystemExit(subprocess.run([str(executable), *argv]).returncode)
+        os.execv(str(executable), [str(executable), *argv])
+
     parser = argparse.ArgumentParser(description="Set up an environment or enroll an agent session in Zulip.",
                                      usage='%(prog)s setup [sean@host] | [--session ID] "Display name"')
     parser.add_argument("name", help="bot display name, or setup")

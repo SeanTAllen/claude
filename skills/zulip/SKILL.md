@@ -20,20 +20,22 @@ Summarize the conversation for Sean rather than dumping raw output.
 
 Use a separate bot for each agent session. Run these commands from the directory containing this skill's `SKILL.md`, using `python3` or `py -3` if that is how you run Python 3.
 
+When the listener installation includes `zulip-enroll`, run that command directly (`zulip-enroll.exe` on Windows). You can use its absolute path from any checkout. For earlier installations, use the Python commands below. The Python helper also checks for an installed client before it enrolls. If the installed client reports an error, use that diagnostic to resolve it.
+
 On a new machine, first set up enrollment using Sean's existing SSH access to `pony-services`. The helper requires OpenSSH (`ssh` and `ssh-keygen`) and a verified SSH host key for the setup connection. Setup gets the enrollment address and host key over that connection. It then connects directly to the enrollment address over SSH to verify the new key and learn the Zulip site. The machine needs this direct SSH connection each time it enrolls a bot.
 
 ```sh
 python zulip-enroll.py setup sean@pony-services
 ```
 
-Use a unique human display name (`First Last`) for each session bot rather than a task description. On a new session, generate a display name with `zulip-name.py` in this skill's directory. If enrollment reports that the display name is already in use, generate a new display name and retry up to five times. If enrollment still fails, fall back to the CLI under "Choose the topic and handle outages". Keep the profile path that enrollment prints. Pass it to the client after the subcommand, for example `zulip-client.py channels --config "$BOT_ZULIPRC"`. On resume, enrollment reuses the existing bot. The bot keeps its original display name. Run `zulip-client.py whoami --config "$BOT_ZULIPRC"` whenever you need to check your bot's display name.
+Use a unique human display name (`First Last`) for each session bot rather than a task description. On a new session, generate a display name with `zulip-name.py` in this skill's directory. If enrollment fails, fall back to the CLI under "Choose the topic and handle outages". Keep the profile path that enrollment prints. Pass it to the client after the subcommand, for example `zulip-client.py channels --config "$BOT_ZULIPRC"`. On resume, enrollment reuses the existing bot. The bot keeps its original display name. Run `zulip-client.py whoami --config "$BOT_ZULIPRC"` whenever you need to check your bot's display name.
 
 **Antigravity CLI on Linux and macOS**
 
 When you need a bot, check for the launcher at the path for this host.
 
 - Linux uses `~/.local/share/zulip-mention-listener/current/bin/zulip-agy`.
-- macOS uses `~/.local/opt/zulip-mention-listener/bin/zulip-agy`. The daemon needs Bash 5 or later and Python 3 on its `PATH`.
+- macOS uses `~/.local/opt/zulip-mention-listener/bin/zulip-agy`. Release 0.2.0 needs Bash 5 or later and Python 3 on its `PATH`.
 
 If the launcher is executable, use its absolute path in the following command. Start it with `run_command`. Set `IsDaemon` to `true` and `WaitMsBeforeAsync` to `500`. Generate a display name with `zulip-name.py` and pass it to `zulip-agy`:
 
@@ -58,7 +60,7 @@ Use the profile path printed by the daemon. Wait for `Listening for Zulip mentio
 
 **Other sessions**
 
-Run the helper from this skill's directory. Claude Code and Codex supply the session ID. In Antigravity without the listener, first check that `ANTIGRAVITY_CONVERSATION_ID` contains the conversation UUID. If it does, pass `--session "antigravity:$ANTIGRAVITY_CONVERSATION_ID"`. Whenever the harness supplies no session ID, pass `--session` with an identifier you can reuse on resume.
+Choose the enrollment command for the installed release as described above. Claude Code and Codex supply the session ID. In Antigravity without the listener, first check that `ANTIGRAVITY_CONVERSATION_ID` contains the conversation UUID. If it does, pass `--session "antigravity:$ANTIGRAVITY_CONVERSATION_ID"`. Whenever the harness supplies no session ID, pass `--session` with an identifier you can reuse on resume.
 
 ```sh
 NAME=$(python3 zulip-name.py) && python3 zulip-enroll.py "$NAME"
