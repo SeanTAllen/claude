@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import native
+from native import ArchiveError
+
+CHUNK = 8 * 1024 * 1024
+MANIFEST_LIMIT = 32 * 1024 * 1024
+PREFIX = 'refs/heads/sessions/'
+TOOLS = ('claude', 'codex', 'agy')
+
+
+def run(args, **kwargs):
+    env = os.environ.copy()
+    if args[0] == 'git':
+        for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_INDEX_FILE',
+                    'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_PREFIX', 'GIT_GRAFT_FILE',
+                    'GIT_REPLACE_REF_BASE', 'GIT_SHALLOW_FILE', 'GIT_NAMESPACE', 'GIT_CONFIG'):
+            env.pop(key, None)
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, env=env, **kwargs).stdout
+
+
+def git_init(path):
+    run(['git', 'init', '--quiet', '--bare', str(path)])
+
+
+def git(path, *args, **kwargs):
+    return run(['git', '--git-dir', str(path), *args], **kwargs)
+
+
+def github_repo(value):
+    match = re.fullmatch(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?', value)
+    return match[1].lower() if match else None
+
+
+def archive_remote(repo):
+    value = os.environ.get('SESSION_ARCHIVE_REMOTE', '')
+    if not value:
+        raise ArchiveError("Set SESSION_ARCHIVE_REMOTE to the private GitHub repository URL or a local bare repository path.")
+    local = Path(value).expanduser()
+    if local.is_dir():
+        value = str(local.resolve())
+        if git(value, 'rev-parse', '--is-bare-repository').strip() != b'true':
+            raise ArchiveError("The local archive must be a bare Git repository.")
+        identity = value
+    else:
+        identity = github_repo(value)
+        if not identity:
+            raise ArchiveError("Use a github.com SSH or HTTPS URL, or an existing local bare repository.")
+        visibility = run(['gh', 'repo', 'view', 'github.com/' + identity, '--json', 'visibility', '--jq', '.visibility'])
+        if visibility.strip() != b'PRIVATE':
+            raise ArchiveError("The archive repository must be private.")
+    git(repo, 'remote', 'add', 'archive', value)
+    for flags in ([], ['--push']):
+        urls = git(repo, 'remote', 'get-url', *flags, '--all', 'archive').decode().splitlines()
+        if len(urls) != 1 or (urls[0] != value and github_repo(urls[0]) != identity):
+            raise ArchiveError("Git redirects the archive to a different destination. Check your Git URL configuration.")
+    return identity
+
+
+def refs(remote, repo=None):
+    command = ['ls-remote', '--refs', '--', remote, PREFIX + '*']
+    listing = (git(repo, *command) if repo else run(['git', *command])).decode()
+    result = {}
+    for line in listing.splitlines():
+        commit, ref = line.split('\t')
+        fields = ref.removeprefix(PREFIX).split('/')
+        if len(fields) == 2 and fields[0] in TOOLS:
+            result[fields[0], native.session_id(fields[1])] = commit
+    return result
+
+
+def receipt_path(remote, tool, uid):
+    key = hashlib.sha256(as_json([remote, str(native.homes()[tool].resolve()), str(native.db_home(tool, native.homes()[tool]).resolve())])).hexdigest()
+    return Path.home() / '.local/state/session-archive' / key / tool / uid
+
+
+@contextlib.contextmanager
+def profile_lock(home):
+    path = home / '.session-archive.lock'
+    native.check_path(path)
+    home.mkdir(parents=True, exist_ok=True)
+    with path.open('a+b') as lock:
+        try:
+            acquire_profile_lock(lock)
+        except OSError as exc:
+            raise ArchiveError("Another archive operation is using this native profile. Retry when it finishes.") from exc
+        yield
+
+
+def acquire_profile_lock(lock):
+    if os.name == 'nt':
+        import msvcrt
+        if not lock.tell():
+            lock.write(b'0')
+            lock.flush()
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def write_receipt(path, revision):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
+        stream.write(revision)
+    os.replace(stream.name, path)
+
+
+def as_json(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(',', ':'), allow_nan=False).encode()
+
+
+def put_object(repo, data):
+    return git(repo, 'hash-object', '-w', '--stdin', input=data).decode().strip()
+
+
+def encode_file(repo, stream, objects):
+    parts = []
+    while data := stream.read(CHUNK):
+        digest = hashlib.sha256(data).hexdigest()
+        if digest not in objects:
+            objects[digest] = put_object(repo, data)
+        parts.append(digest)
+    return parts
+
+
+def wal_stamps(home, files):
+    result = {}
+    for name in files:
+        if name.startswith('conversations/') and name.endswith('.db'):
+            wal = home / (name + '-wal')
+            native.check_path(wal)
+            stamp = native.file_stamp(wal) if wal.exists() else None
+            result[name] = stamp if stamp and stamp[2] else None
+    return result
+
+
+def snapshot(repo, scratch, tool, home, args):
+    uid = args.session
+    members, files = native.discover(tool, home, uid)
+    primary, = (home / name for name in files if native.primary_id(tool, name) == uid)
+    wals = wal_stamps(home, files)
+    rows = native.scoped_rows(tool, home, members)
+    histories = {}
+    watched = {}
+    if tool == 'codex':
+        for name in files:
+            if native.primary_id(tool, name):
+                histories[home / name] = native.standalone_rollout(home, home / name, scratch, watched)
+    model, effort, cwd = native.native_settings(tool, uid, histories.get(primary, primary), home)
+    model = args.model or model
+    effort = args.effort or effort
+    if not model or not effort:
+        missing = ' and '.join(flag for flag, value in [('--model', model), ('--effort', effort)] if not value)
+        raise ArchiveError(f"Supply {missing} from session {uid}. Use model-default only for a model with no effort setting.")
+    native.resume_args(tool, uid, model, effort)
+    manifest = dict(format=1, tool=tool, id=uid, members=members, model=model, effort=effort,
+                    cwd=cwd, version=native.cli_version(tool), files={}, rows=rows,
+                    project=primary.parent.name if tool == 'claude' else None)
+    objects = {}
+    for name in sorted(files):
+        if not native.is_allowed(tool, name, set(members), manifest['project']):
+            raise ArchiveError(f"Unsupported native storage path: {name}")
+        path = histories.get(home / name, home / name)
+        if name in wals:
+            output = scratch / 'snapshot.db'
+            with native.database(path) as source, contextlib.closing(sqlite3.connect(output)) as dst:
+                source.backup(dst)
+            with output.open('rb') as stream:
+                parts = encode_file(repo, stream, objects)
+            output.unlink()
+        else:
+            with path.open('rb') as stream:
+                parts = encode_file(repo, stream, objects)
+        saved_name = name.removesuffix('.zst') if path != home / name else name
+        manifest['files'][saved_name] = parts
+    if ((members, files) != native.discover(tool, home, uid) or wals != wal_stamps(home, files)
+            or rows != native.scoped_rows(tool, home, members)
+            or any(native.file_stamp(path) != stamp for path, stamp in watched.items())):
+        raise ArchiveError("The session changed during capture. Retry between turns.")
+    encoded = as_json(manifest)
+    if len(encoded) > MANIFEST_LIMIT:
+        raise ArchiveError('Session metadata exceeds the supported manifest size.')
+    objects['manifest.json'] = put_object(repo, encoded)
+    entries = ''.join(f'100644 blob {oid}\t{name}\n' for name, oid in sorted(objects.items()))
+    return git(repo, 'mktree', input=entries.encode()).decode().strip()
+
+
+def save(remote, repo, scratch, args, available):
+    uid = args.session
+    tool, home, _ = native.locate(uid)
+    with profile_lock(home):
+        save_locked(remote, repo, scratch, args, available, tool, home)
+
+
+def save_locked(remote, repo, scratch, args, available, tool, home):
+    uid = args.session
+    if any(i == uid and t != tool for t, i in available):
+        raise ArchiveError("The archive already contains this ID under another CLI.")
+    prior = available.get((tool, uid))
+    ref = PREFIX + tool + '/' + uid
+    receipt = receipt_path(remote, tool, uid)
+    tree = snapshot(repo, scratch, tool, home, args)
+    parents = []
+    if prior:
+        git(repo, 'fetch', '--quiet', '--depth=1', '--', 'archive', ref)
+        fetched = git(repo, 'rev-parse', 'FETCH_HEAD').decode().strip()
+        if fetched != prior:
+            raise ArchiveError("The remote archive changed during save. Retry.")
+        if git(repo, 'rev-parse', prior + '^{tree}').decode().strip() == tree:
+            write_receipt(receipt, prior)
+            print(f"Already saved {tool} {uid} at {prior}.")
+            return
+        if not receipt.is_file() or receipt.read_text() != prior:
+            raise ArchiveError("This machine has an older or unknown revision. The remote snapshot has been preserved.")
+        parents = ['-p', prior]
+    commit = git(repo, '-c', 'user.name=Session Archive', '-c', 'user.email=session-archive@localhost',
+                 'commit-tree', tree, *parents, '-m', f'Save {tool} {uid}').decode().strip()
+    leases = [f'--force-with-lease={ref}:{prior or ""}']
+    updates = [commit + ':' + ref]
+    if not prior:
+        owner = 'refs/tags/session-archive-owner/' + uid
+        leases.append('--force-with-lease=' + owner + ':')
+        updates.append(commit + ':' + owner)
+    git(repo, 'push', '--atomic', '--quiet', *leases, '--', 'archive', *updates)
+    write_receipt(receipt, commit)
+    print(f"Saved {tool} {uid} at {commit}.")
+
+
+def blob(repo, name, maximum):
+    spec = 'FETCH_HEAD:' + name
+    if int(git(repo, 'cat-file', '-s', spec)) > maximum:
+        raise ArchiveError("Archive object exceeds its size limit.")
+    return git(repo, 'cat-file', 'blob', spec)
+
+
+def extract(repo, scratch, tool, uid):
+    m = json.loads(blob(repo, 'manifest.json', MANIFEST_LIMIT))
+    if (m['format'], m['tool'], m['id']) != (1, tool, uid):
+        raise ArchiveError("The archive manifest does not match its ref.")
+    members = set(native.session_id(i) for i in m['members'])
+    if uid not in members or not isinstance(m['files'], dict):
+        raise ArchiveError("Incomplete archive manifest.")
+    roots = set()
+    staged = {}
+    for name, parts in m['files'].items():
+        if not native.is_allowed(tool, name, members, m['project']):
+            raise ArchiveError("The archive contains a path outside the selected sessions.")
+        root = native.primary_id(tool, name)
+        if root:
+            if root in roots:
+                raise ArchiveError("Multiple native histories for one ID.")
+            roots.add(root)
+        path = scratch / str(len(staged))
+        with path.open('xb') as stream:
+            for digest in parts:
+                if not re.fullmatch('[0-9a-f]{64}', digest):
+                    raise ArchiveError("Invalid chunk digest.")
+                data = blob(repo, digest, CHUNK)
+                if hashlib.sha256(data).hexdigest() != digest:
+                    raise ArchiveError("Corrupt archive chunk.")
+                stream.write(data)
+        staged[name] = path
+    if roots != members:
+        raise ArchiveError("The archive lacks a native history for a session.")
+    return m, staged
+
+
+def identical(a, b):
+    if a.stat().st_size != b.stat().st_size:
+        return False
+    with a.open('rb') as first, b.open('rb') as second:
+        while left := first.read(CHUNK):
+            if left != second.read(CHUNK):
+                return False
+    return True
+
+
+def same_native_file(tool, home, name, path, source, scratch):
+    if identical(path, source):
+        return True
+    if tool == 'codex' and native.primary_id(tool, name):
+        with tempfile.TemporaryDirectory(dir=scratch) as temp:
+            flattened = native.standalone_rollout(home, path, Path(temp), {})
+            if name.endswith('.zst'):
+                return identical(flattened, source)
+            if flattened.suffix != '.zst':
+                return identical(flattened, source)
+            with native.rollout_stream(flattened) as existing, source.open('rb') as expected:
+                while chunk := expected.read(CHUNK):
+                    if chunk != existing.read(len(chunk)):
+                        return False
+                return not existing.read(1)
+    if tool == 'agy' and name.startswith('conversations/'):
+        output = scratch / 'comparison.db'
+        try:
+            with native.database(path) as db, contextlib.closing(sqlite3.connect(output)) as dst:
+                db.backup(dst)
+            return identical(output, source)
+        finally:
+            output.unlink(missing_ok=True)
+    return False
+
+
+def shell_command(cmd, windows):
+    if windows:
+        return '& ' + ' '.join("'" + arg.replace("'", "''") + "'" for arg in cmd)
+    return shlex.join(cmd)
+
+
+def publish(path, source):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    native.check_path(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        temp = Path(tmp.name)
+        try:
+            with source.open('rb') as stream:
+                shutil.copyfileobj(stream, tmp)
+        except BaseException:
+            tmp.close()
+            temp.unlink()
+            raise
+    try:
+        os.link(temp, path)
+    finally:
+        temp.unlink()
+
+
+def restore(remote, repo, scratch, uid, available):
+    tools = [tool for tool, member in available if member == uid]
+    if len(tools) != 1:
+        raise ArchiveError(f"Found {len(tools)} archived sessions for {uid}. Expected exactly one.")
+    tool = tools[0]
+    git(repo, 'fetch', '--quiet', '--depth=1', '--', 'archive', PREFIX + tool + '/' + uid)
+    commit = git(repo, 'rev-parse', 'FETCH_HEAD').decode().strip()
+    manifest, staged = extract(repo, scratch, tool, uid)
+    home = native.homes()[tool]
+    with profile_lock(home):
+        install_snapshot(tool, uid, home, manifest, staged, scratch)
+        write_receipt(receipt_path(remote, tool, uid), commit)
+    print(f"Restored {tool} {uid} at {commit}. Source CLI: {manifest['version']!r}")
+    if manifest['cwd']:
+        print(f"Source working directory: {manifest['cwd']!r}")
+    if os.name == 'nt':
+        print('Run in PowerShell:')
+    print(shell_command(native.resume_args(tool, uid, manifest['model'], manifest['effort']), os.name == 'nt'))
+
+
+def install_snapshot(tool, uid, home, manifest, staged, scratch):
+    members = set(manifest['members'])
+    native.resume_args(tool, uid, manifest['model'], manifest['effort'])
+    primary_names = {native.primary_id(tool, name): name for name in staged if native.primary_id(tool, name)}
+    primary_paths = {home / name for name in primary_names.values()}
+    local_members = set()
+    local_primary = {}
+    for member in members:
+        local_paths = native.root_files(tool, home, member)
+        if local_paths:
+            local_members.add(member)
+            if tool == 'codex':
+                local_primary[primary_names[member]] = native.selected_rollout(home, member, local_paths)
+            elif any(path.relative_to(home).as_posix() not in staged for path in local_paths):
+                raise ArchiveError(f"A local {tool} session already uses {member} at another path.")
+    for member in local_members:
+        existing_members, existing_files = native.discover(tool, home, member)
+        extra = {key for key in existing_files if key not in staged and not native.primary_id(tool, key)}
+        if set(existing_members) - members or extra:
+            raise ArchiveError("The local session has additional histories or artifacts. Restore into a fresh profile.")
+    if local_members:
+        local_rows = native.scoped_rows(tool, home, members)
+        for table, rows in local_rows.items():
+            if any(row not in manifest['rows'].get(table, []) for row in rows):
+                raise ArchiveError(f"Local {table} data differs from the archive.")
+    new = []
+    for name, source in staged.items():
+        path = local_primary.get(name, home / name)
+        native.check_path(path)
+        if tool == 'agy' and name.startswith('conversations/') and wal_stamps(home, [name])[name]:
+            raise ArchiveError(f"Close the local Antigravity session before restoring {uid}.")
+        if path.exists():
+            if not path.is_file() or not same_native_file(tool, home, name, path, source, scratch):
+                raise ArchiveError(f"Local session data differs at {path}. Restore into a fresh profile to preserve both copies.")
+        else:
+            new.append((path, source))
+    created = []
+    try:
+        with native.install_rows(tool, home, members, manifest['rows']):
+            for path, source in sorted(new, key=lambda entry: entry[0] in primary_paths):
+                publish(path, source)
+                created.append((path, source))
+    except BaseException:
+        for path, source in reversed(created):
+            if path.is_file() and identical(path, source):
+                path.unlink()
+        raise
+
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Archive native agent sessions by UUID.')
+    actions = parser.add_subparsers(dest='action', required=True)
+    saver = actions.add_parser('save')
+    saver.add_argument('session', type=native.session_id)
+    saver.add_argument('--model', help='model selected in the source session')
+    saver.add_argument('--effort', help='reasoning effort selected in the source session')
+    actions.add_parser('restore').add_argument('session', type=native.session_id)
+    actions.add_parser('list')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='session-archive-') as temp:
+        scratch = Path(temp)
+        repo = scratch / 'git'
+        git_init(repo)
+        remote = archive_remote(repo)
+        available = refs('archive', repo)
+        if args.action == 'list':
+            for (tool, uid), commit in sorted(available.items()):
+                print(uid, tool, commit[:12], sep='\t')
+            return
+        if args.action == 'save':
+            save(remote, repo, scratch, args, available)
+        else:
+            restore(remote, repo, scratch, args.session, available)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ArchiveError, OSError, ValueError, TypeError, KeyError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc))
