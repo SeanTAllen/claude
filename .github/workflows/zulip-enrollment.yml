@@ -6,6 +6,7 @@ on:
       - 'skills/zulip/zulip-client.py'
       - 'skills/zulip/zulip-enroll.py'
       - 'skills/zulip/zulip-name.py'
+      - 'skills/zulip/zulip-session-info.py'
       - 'skills/zulip/antigravity/zulip-enroll'
       - 'tests/test_zulip*.py'
 permissions:

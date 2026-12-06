@@ -109,7 +109,7 @@ Load `/local-development-environments` when choosing or connecting to a developm
 
 When a shared skill, such as `/pony-code-review` or `/pony-docs-review`, says to put parked items in the PR, post them on internal Zulip instead.
 
-Load `/zulip` when you start or resume work on a task and when Sean shares a Zulip link. Follow its rules for channels, topic selection, mentions, progress updates, checking replies, outage fallback, and resolving topics. Answer a quick question in the CLI without loading `/zulip`.
+Load `/zulip` when you start or resume work on a task and when Sean shares a Zulip link. Follow its rules. Answer a quick question in the CLI without loading `/zulip`.
 
 These Zulip rules apply to the main session. A subagent reports to its parent and does not post to Sean. The parent makes any machine reservation for the work it delegates.
 

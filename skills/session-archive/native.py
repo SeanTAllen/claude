@@ -49,6 +49,9 @@ def check_path(path):
             raise ArchiveError(f"Refusing a redirected path: {item}")
 
 
+# Coupled with skills/zulip/zulip-session-info.py (_HARNESS_SPECS): both map
+# CLAUDE_CONFIG_DIR, CODEX_HOME, and default harness subdirectories. Updating
+# only this file leaves zulip-session-info.py missing session transcripts.
 def homes():
     home = Path.home()
     return {
@@ -68,6 +71,11 @@ def db_home(tool, home):
     return directory.resolve()
 
 
+# Coupled with skills/zulip/zulip-session-info.py (_find_claude_transcript,
+# _matches_codex_transcript_name, _find_codex_transcript): both match Claude
+# Code projects/*/<id>.jsonl paths and Codex sessions/ rollout filenames with
+# optional _<uuid> suffixes. Updating only this file leaves
+# zulip-session-info.py reporting unknown model and effort.
 def primary_id(tool, name):
     if tool == 'codex' and name.startswith(('sessions/', 'archived_sessions/')):
         match = re.fullmatch(r'rollout-[0-9T.:-]+-([a-f0-9-]{36})(?:_[a-f0-9-]{36})?\.jsonl(?:\.zst)?', name.split('/')[-1])
@@ -115,6 +123,10 @@ def database(path):
         db.close()
 
 
+# Coupled with skills/zulip/zulip-session-info.py (_find_claude_transcript,
+# _find_codex_transcript): both locate Claude Code transcripts under projects/
+# and Codex rollouts under sessions/. Updating only this file leaves
+# zulip-session-info.py reporting unknown model and effort.
 def root_files(tool, home, uid):
     if tool == 'agy':
         path = home / 'conversations' / (uid + '.db')
@@ -232,6 +244,11 @@ def discover(tool, home, uid):
     return members, files
 
 
+# Coupled with skills/zulip/zulip-session-info.py (_find_claude_transcript,
+# _find_codex_transcript, MAX_CODEX_SESSIONS_DEPTH, _find_antigravity_transcript):
+# both enforce Claude Code projects/*/<id>.jsonl, 3-level Codex
+# sessions/YYYY/MM/DD/ nesting, and Antigravity brain/<id>/ layouts. Updating
+# only this file leaves zulip-session-info.py reporting unknown model and effort.
 def is_allowed(tool, name, members, project):
     parts = safe_relative(name)
     if tool == 'claude':
@@ -254,6 +271,12 @@ def is_allowed(tool, name, members, project):
     return primary_id(tool, name) in members
 
 
+# Coupled with skills/zulip/zulip-session-info.py (_parse_claude_transcript,
+# _parse_codex_transcript, _parse_antigravity_transcript,
+# _find_antigravity_transcript): both locate Antigravity transcript.jsonl and
+# read Claude Code, Codex, and Antigravity transcripts for model and effort.
+# Updating only this file leaves zulip-session-info.py reporting unknown or
+# stale values.
 def native_settings(tool, uid, primary, home):
     model = effort = cwd = None
     if tool == 'claude':
@@ -313,6 +336,9 @@ def cli_version(tool):
     return (result.stdout or result.stderr).strip().splitlines()[0]
 
 
+# Coupled with skills/zulip/zulip-session-info.py (_restart_command_for): both
+# format CLI resume commands for Claude Code, Codex, and Antigravity. Updating
+# only this file leaves zulip-session-info.py printing invalid restart commands.
 def resume_args(tool, uid, model, effort):
     if not isinstance(model, str) or not model.strip() or model.startswith('-') or any(ord(c) < 32 for c in model):
         raise ArchiveError("Invalid model in session settings.")
