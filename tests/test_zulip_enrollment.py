@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -40,6 +41,42 @@ class Enrollment(unittest.TestCase):
         mock = patch.object(client, "output", side_effect=self.transport)
         mock.start()
         self.addCleanup(mock.stop)
+
+    def test_packaged_client_takes_precedence_over_legacy_helper(self):
+        root = Path(self.tmp.name)
+        shim = root / "shim"
+        packaged = root / "listener bin"
+        name = "zulip-enroll.exe" if os.name == "nt" else "zulip-enroll"
+        for directory in (shim, packaged):
+            directory.mkdir()
+            (directory / name).touch(mode=0o700)
+        (packaged / name.replace("enroll", "mention-listener")).touch()
+        args = ["--session", "one", "Agent Name"]
+        with patch.dict(os.environ, PATH=os.pathsep.join(map(str, (shim, packaged)))):
+            self.assertEqual(client.packaged_client(), packaged / name)
+            operation = patch.object(subprocess, "run") if os.name == "nt" else patch.object(os, "execv")
+            with operation as launch:
+                launch.side_effect = OSError("native launch failed")
+                with self.assertRaisesRegex(OSError, "native launch failed"):
+                    client.main(args)
+                selected = str(packaged / name)
+                if os.name == "nt":
+                    launch.assert_called_once_with([selected, *args])
+                else:
+                    launch.assert_called_once_with(selected, [selected, *args])
+
+    @unittest.skipUnless(os.name == "nt", "Windows executable argument handling")
+    def test_windows_dispatch_preserves_arguments_and_status(self):
+        directory = Path(self.tmp.name) / "listener bin"
+        directory.mkdir()
+        shutil.copy2(sys.executable, directory / "zulip-enroll.exe")
+        (directory / "zulip-mention-listener.exe").touch()
+        args = ["-c", "import json, sys; print(json.dumps(sys.argv[1:])); sys.exit(7)", "Name With Spaces"]
+        env = {**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"],
+               "PYTHONHOME": sys.base_prefix}
+        result = subprocess.run([sys.executable, SCRIPT, *args], env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(json.loads(result.stdout), args[2:])
 
     def transport(self, args, data=None, timeout=60):
         if args[0] == "ssh-keygen":
