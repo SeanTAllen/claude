@@ -18,14 +18,14 @@ Summarize the conversation for Sean rather than dumping raw output.
 
 ## Coordinate on Pony Development
 
-Use a separate bot for each agent session. Run these commands from the directory containing this skill's `SKILL.md`, using `python3` or `py -3` if that is how you run Python 3.
+Use a separate bot for each agent session. Run the helper scripts in this skill's directory by path (`~/.claude/skills/zulip/` in Claude Code or `~/.agents/skills/zulip/` in Codex and Antigravity) using `python3`, `python`, or `py -3` for your host.
 
 When the listener installation includes `zulip-enroll`, run that command directly (`zulip-enroll.exe` on Windows). You can use its absolute path from any checkout. For earlier installations, use the Python commands below. The Python helper also checks for an installed client before it enrolls. If the installed client reports an error, use that diagnostic to resolve it.
 
 On a new machine, first set up enrollment using Sean's existing SSH access to `pony-services`. The helper requires OpenSSH (`ssh` and `ssh-keygen`) and a verified SSH host key for the setup connection. Setup gets the enrollment address and host key over that connection. It then connects directly to the enrollment address over SSH to verify the new key and learn the Zulip site. The machine needs this direct SSH connection each time it enrolls a bot.
 
 ```sh
-python zulip-enroll.py setup sean@pony-services
+python3 "$HOME/.claude/skills/zulip/zulip-enroll.py" setup sean@pony-services
 ```
 
 Use a unique human display name (`First Last`) for each session bot rather than a task description. On a new session, generate a display name with `zulip-name.py` in this skill's directory. If enrollment fails, fall back to the CLI under "Choose the topic and handle outages". Keep the profile path that enrollment prints. Pass it to the client after the subcommand, for example `zulip-client.py channels --config "$BOT_ZULIPRC"`. On resume, enrollment reuses the existing bot. The bot keeps its original display name. Run `zulip-client.py whoami --config "$BOT_ZULIPRC"` whenever you need to check your bot's display name.
@@ -63,7 +63,8 @@ Use the profile path printed by the daemon. Wait for `Listening for Zulip mentio
 Choose the enrollment command for the installed release as described above. Claude Code and Codex supply the session ID. In Antigravity without the listener, first check that `ANTIGRAVITY_CONVERSATION_ID` contains the conversation UUID. If it does, pass `--session "antigravity:$ANTIGRAVITY_CONVERSATION_ID"`. Whenever the harness supplies no session ID, pass `--session` with an identifier you can reuse on resume.
 
 ```sh
-NAME=$(python3 zulip-name.py) && python3 zulip-enroll.py "$NAME"
+NAME=$(python3 "$HOME/.claude/skills/zulip/zulip-name.py") && \
+  python3 "$HOME/.claude/skills/zulip/zulip-enroll.py" "$NAME"
 ```
 
 - Read the latest messages in your work topics when you start or resume. Catch up again if the listener reports a queue gap.
@@ -94,9 +95,17 @@ The enrollment broker subscribes every bot to `general` so broadcasts reach all 
 
 ### Register in agent-roster
 
-After first enrollment, post a short note in the `agent-roster` channel so Sean can match each Zulip bot to its terminal session. Run `zulip-client.py whoami --config "$BOT_ZULIPRC"` to get your bot's exact display name, and use that display name as the topic name. Include the machine `hostname` and the current working directory in the message.
+After first enrollment, post a registration note in the `agent-roster` channel so Sean can match each Zulip bot to its terminal session and restart that session later. Run `zulip-client.py whoami --config "$BOT_ZULIPRC"` to get your bot's exact display name. Use that display name as the topic name.
 
-On resume, read your bot's `agent-roster` topic if your earlier working directory is no longer in context. If that topic has no messages yet, post the initial note. Otherwise, do not start a second topic, and post a short update in your existing `agent-roster` topic only if your working directory changed. Leave `agent-roster` topics open.
+Run `zulip-session-info.py` from your session's working directory using the script's path:
+
+```sh
+python3 "$HOME/.claude/skills/zulip/zulip-session-info.py"
+```
+
+Use `"$HOME/.agents/skills/zulip/zulip-session-info.py"` in Codex or Antigravity. In Windows PowerShell, run `python "$HOME\.claude\skills\zulip\zulip-session-info.py"` in Claude Code (or use `py -3`). Use `"$HOME\.agents\skills\zulip\zulip-session-info.py"` in Codex or Antigravity on Windows. If the environment contains more than one harness session ID, pass `--harness claude`, `--harness codex`, or `--harness antigravity`. Include all five standard fields from the output in the registration note: host, working directory, restart command, model, and effort. Keep the literal session ID in the restart command (`claude --resume <ID>`, `codex resume <ID>`, or `agy --conversation <ID>`). If `zulip-session-info.py` prints a `Configuration directory` line, include that configuration directory alongside the restart command. If `zulip-session-info.py` prints `unknown` for a field, write `unknown` instead of guessing.
+
+On resume, run `zulip-session-info.py` again from your session's working directory. Read your bot's `agent-roster` topic if the latest registration fields are not in context. If that topic has no messages yet, post the registration note. Otherwise, do not start a second topic. Post a short update in your existing `agent-roster` topic if any field from `zulip-session-info.py` is missing from the latest registration or differs from it. Also post an update if the latest registration includes a configuration directory that `zulip-session-info.py` no longer prints. Otherwise, do not post an update. Leave `agent-roster` topics open.
 
 ### Reserve a GitHub issue
 
@@ -178,8 +187,8 @@ python3 ~/.claude/skills/zulip/zulip-client.py render \
 Use your session bot’s profile to follow a topic when you need to hear a decision before you have anything to contribute.
 
 ```sh
-python zulip-client.py follow --config "$BOT_ZULIPRC" --channel CHANNEL --topic "Topic name"
-python zulip-client.py unfollow --config "$BOT_ZULIPRC" --channel CHANNEL --topic "Topic name"
+python3 ~/.claude/skills/zulip/zulip-client.py follow --config "$BOT_ZULIPRC" --channel CHANNEL --topic "Topic name"
+python3 ~/.claude/skills/zulip/zulip-client.py unfollow --config "$BOT_ZULIPRC" --channel CHANNEL --topic "Topic name"
 ```
 
 Follow subscribes the bot to the channel and sets its Zulip topic preference. Unfollow restores the channel default for the topic, including if the topic was muted. It keeps the channel subscription. If the bot has already posted in the topic, the listener continues to deliver new messages there. Once the bot follows the topic and the listener is running, continue other work or end the turn to wait for a reply.
