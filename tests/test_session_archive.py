@@ -135,8 +135,8 @@ class SessionArchiveTest(unittest.TestCase):
             with transcript.open('a') as stream:
                 stream.write('{"tail": "a"}\n')
             previous = transcript.read_bytes()
-            with self.assertRaisesRegex(native.ArchiveError, "did not save or restore.*Restore moves this machine's copy, "
-                                                             "with all work since"):
+            with self.assertRaisesRegex(native.ArchiveError, "did not save or restore.*Restore moves this machine's copy of "
+                                                             "the session to a backup"):
                 self.command('save', UID)
             self.assertEqual(archive.refs(str(self.remote)), new_refs)
             output = self.command('restore', UID)
@@ -216,11 +216,11 @@ class SessionArchiveTest(unittest.TestCase):
         earlier, = self.backups(self.b)
         local.write_text('{"local": "second"}\n')
         receipts = self.b / '.local/state/session-archive'
-        def fail_at_primary(path, source):
+        def fail_publish(path, source):
             raise OSError('interrupted restore')
         for receipt in receipts.rglob(UID):
             receipt.unlink()
-        with patch.object(archive, 'publish', side_effect=fail_at_primary):
+        with patch.object(archive, 'publish', side_effect=fail_publish):
             with self.assertRaisesRegex(native.ArchiveError, 'back in place'):
                 self.command('restore', UID)
         self.assertEqual(self.backups(self.b), [earlier])
@@ -256,14 +256,14 @@ class SessionArchiveTest(unittest.TestCase):
         stale = registry / f'{finished.pid}.json'
         stale.write_text(json.dumps({'pid': finished.pid, 'sessionId': UID, 'pidDomain': domain}))
         (registry / 'other.json').write_text(json.dumps({'pid': os.getpid(), 'sessionId': CHILD, 'pidDomain': domain}))
-        # No system assigns this PID. Older records have no pidDomain.
+        # Systems do not assign a PID this large in practice. Older records have no pidDomain.
         (registry / 'unused.json').write_text(json.dumps({'pid': 2**31 - 4, 'sessionId': UID}))
         running = {'pid': os.getpid(), 'sessionId': UID, 'pidDomain': domain}
         open_records = [registry / f'{os.getpid()}.json']
-        stat = Path('/proc/self/stat')
-        if stat.is_file():
+        proc_stat = Path('/proc/self/stat')
+        if proc_stat.is_file():
             self.assertRegex(native.pid_domain(), r'^linux:[0-9a-f]*:(pid:\[\d+\])?$')
-            running['procStart'] = stat.read_text().rsplit(')', 1)[1].split()[19]
+            running['procStart'] = proc_stat.read_text().rsplit(')', 1)[1].split()[19]
             reused = dict(running, procStart=running['procStart'] + '0')
             (registry / 'reused.json').write_text(json.dumps(reused))
             # A finished PID here can be a running process in another PID namespace.
@@ -282,6 +282,11 @@ class SessionArchiveTest(unittest.TestCase):
             self.command('restore', UID)
         self.assertEqual({name for name in os.listdir(registry) if str(registry / name) in str(raised.exception)},
                          {path.name for path in open_records})
+        self.assertIn(f'{open_records[0]} (process {os.getpid()} is running)', str(raised.exception))
+        if proc_stat.is_file():
+            self.assertIn(f'{registry / "elsewhere.json"} (process {finished.pid} belongs to another PID namespace',
+                          str(raised.exception))
+            self.assertIn('check from inside that container or sandbox', str(raised.exception))
         self.assertEqual(local.read_text(), '{"local": "b"}\n')
         self.assertEqual(self.backups(self.b), [])
         for path in open_records:
@@ -430,8 +435,95 @@ class SessionArchiveTest(unittest.TestCase):
                     longer[rng.randrange(len(longer))] ^= 1
                 archived.write_bytes(prefix)
                 local.write_bytes(bytes(longer))
-                expected = len(longer) > len(prefix) and bytes(longer).startswith(prefix)
+                expected = 0 < len(prefix) < len(longer) and bytes(longer).startswith(prefix)
                 self.assertEqual(archive.continues(local, archived), expected, (bytes(longer), prefix))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process query')
+    def test_process_running_counts_access_denied(self):
+        import ctypes
+        with patch.object(ctypes, 'get_last_error', return_value=5):
+            self.assertTrue(native.process_running(2**31 - 4, None))
+        with patch.object(ctypes, 'get_last_error', return_value=87):
+            self.assertFalse(native.process_running(2**31 - 4, None))
+
+    def test_restore_fast_forwards_unchanged_copy(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        older = transcript.read_bytes()
+        self.at(self.b)
+        self.command('restore', UID)
+        local = self.b / transcript.relative_to(self.a)
+        with local.open('a') as stream:
+            stream.write('{"turn": "b"}\n')
+        self.command('save', UID)
+        self.at(self.a)
+        self.command('restore', UID)
+        self.assertEqual(transcript.read_bytes(), local.read_bytes())
+        backup, = self.backups(self.a)
+        self.assertEqual((backup / transcript.relative_to(self.a / '.claude')).read_bytes(), older)
+
+    def test_restore_refuses_two_local_transcripts(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        with transcript.open('a') as stream:
+            stream.write('{"turn": "newer"}\n')
+        other = self.a / '.claude/projects/-other' / (UID + '.jsonl')
+        other.parent.mkdir(parents=True)
+        other.write_bytes(transcript.read_bytes())
+        for receipt in (self.a / '.local/state/session-archive').rglob(UID):
+            receipt.unlink()
+        with self.assertRaisesRegex(native.ArchiveError, 'more than one transcript.*fresh profile'):
+            self.command('restore', UID)
+        self.assertEqual(self.backups(self.a), [])
+
+    def test_save_reports_receipt_failure_after_push(self):
+        self.claude()
+        write_receipt = archive.write_receipt
+        def fail_final_write(path, revisions):
+            if len(revisions) == 1 and archive.refs(str(self.remote)):
+                raise OSError('disk full')
+            write_receipt(path, revisions)
+        with patch.object(archive, 'write_receipt', side_effect=fail_final_write):
+            with self.assertRaisesRegex(native.ArchiveError, 'Saved claude .* could not record this revision'):
+                self.command('save', UID)
+        self.assertIn(('claude', UID), archive.refs(str(self.remote)))
+
+    def test_missing_cli_is_not_reported_as_change(self):
+        self.claude()
+        with patch.object(native, 'cli_version', side_effect=FileNotFoundError(2, 'No such file', 'claude')), \
+                patch.object(archive, 'snapshot', wraps=archive.snapshot) as snapshot:
+            with self.assertRaises(FileNotFoundError):
+                self.command('save', UID)
+        self.assertEqual(snapshot.call_count, 0)
+
+    @unittest.skipUnless(Path('/proc/stat').is_file(), 'Linux boot time')
+    def test_empty_machine_id_is_not_this_machine(self):
+        registry = self.a / '.claude/sessions'
+        registry.mkdir(parents=True)
+        record = registry / 'other-host.json'
+        started = (native.boot_time() - 60) * 1000
+        record.write_text(json.dumps({'pid': 2**31 - 4, 'sessionId': UID, 'pidDomain': 'linux::pid:[1]',
+                                      'startedAt': started}))
+        with patch.object(native, 'pid_domain', return_value='linux::pid:[2]'):
+            self.assertEqual([path for path, _ in native.claude_open_records(self.a / '.claude', UID)], [record])
+        with patch.object(native, 'pid_domain', return_value='linux:abc:pid:[2]'):
+            record.write_text(json.dumps({'pid': 2**31 - 4, 'sessionId': UID, 'pidDomain': 'linux:abc:pid:[1]',
+                                          'startedAt': started}))
+            self.assertEqual(native.claude_open_records(self.a / '.claude', UID), [])
+
+    def test_open_record_message_without_namespace_advice(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        registry = self.b / '.claude/sessions'
+        registry.mkdir()
+        (registry / f'{os.getpid()}.json').write_text(json.dumps({'pid': os.getpid(), 'sessionId': UID}))
+        with self.assertRaisesRegex(native.ArchiveError, 'is running') as raised:
+            self.command('restore', UID)
+        self.assertNotIn('container or sandbox', str(raised.exception))
 
     def test_restore_holds_profile_lock_while_fetching(self):
         self.claude()
@@ -451,7 +543,7 @@ class SessionArchiveTest(unittest.TestCase):
             self.command('restore', UID)
         self.assertEqual(attempts, ['refused'])
 
-    def test_open_record_read_twice(self):
+    def test_read_record_retry_and_unreadable_files(self):
         record = self.a / 'record.json'
         record.write_text('{"sessionId": "' + UID + '"}')
         loads = json.loads
@@ -466,7 +558,7 @@ class SessionArchiveTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIsNone(native.read_record(self.a / 'missing.json'))
         record.write_text('[]')
-        self.assertIsNone(native.read_record(record))
+        self.assertIs(native.read_record(record), native.UNREADABLE)
         record.write_text(' ' * (native.RECORD_LIMIT + 1) + '{}')
         self.assertIs(native.read_record(record), native.UNREADABLE)
         if hasattr(os, 'mkfifo'):
@@ -487,7 +579,8 @@ class SessionArchiveTest(unittest.TestCase):
         self.assertEqual(capture.call_count, 1)
 
     def test_first_save_push_landed_without_receipt(self):
-        # Codex has no continuation check, so only the receipt lets this save continue.
+        # Save checks whether a Claude Code transcript continues the archived one, but not a Codex rollout,
+        # so only the receipt lets this save continue.
         transcript = self.codex()
         git = archive.git
         def push_then_disconnect(path, *args, **kwargs):
@@ -631,6 +724,8 @@ class SessionArchiveTest(unittest.TestCase):
         self.assertEqual((backup / 'projects/-repo' / UID / 'tool-results/old').read_text(), 'old')
         installed, = (self.b / '.claude/projects').glob('*/' + UID + '.jsonl')
         self.assertEqual(installed.read_bytes(), (root / (UID + '.jsonl')).read_bytes())
+        self.assertIn('Restored', self.command('restore', UID))
+        self.assertEqual(len(self.backups(self.b)), 1)
 
     def test_restore_refuses_link_in_side_folder(self):
         self.claude()
@@ -727,6 +822,10 @@ class SessionArchiveTest(unittest.TestCase):
                 self.command('restore', UID)
         self.assertEqual({name for name in os.listdir(registry) if str(registry / name) in str(raised.exception)},
                          expected)
+        message = str(raised.exception)
+        self.assertIn(f'{zero} (the record has no valid process ID)', message)
+        self.assertIn(f'{torn} (the record cannot be read and process {os.getpid()} is running)', message)
+        self.assertIn(f'{container} (process {2**31 - 4} belongs to another PID namespace', message)
         self.assertEqual(self.backups(self.b), [])
 
     def test_interrupt_after_move_returns_entry(self):
@@ -800,7 +899,8 @@ class SessionArchiveTest(unittest.TestCase):
         self.assertEqual(list(elsewhere.iterdir()), [])
 
     def test_save_after_push_landed_without_receipt(self):
-        # Codex has no continuation check, so only the receipt lets this save continue.
+        # Save checks whether a Claude Code transcript continues the archived one, but not a Codex rollout,
+        # so only the receipt lets this save continue.
         transcript = self.codex()
         self.command('save', UID)
         git = archive.git
@@ -851,9 +951,12 @@ class SessionArchiveTest(unittest.TestCase):
             stream.write('{"turn": 2}\n')
         self.command('save', UID)
         self.assertEqual(self.revision(f'refs/heads/sessions/claude/{UID}^'), first)
-        self.assertEqual(self.receipt_text(self.a), self.revision(f'refs/heads/sessions/claude/{UID}'))
+        head = self.revision(f'refs/heads/sessions/claude/{UID}')
+        self.assertEqual(self.receipt_text(self.a), head)
+        receipt, = (self.a / '.local/state/session-archive').rglob(UID)
+        receipt.write_text(f'{first}\n{head}')
         self.assertIn('Already saved', self.command('save', UID))
-        self.assertEqual(self.receipt_text(self.a), self.revision(f'refs/heads/sessions/claude/{UID}'))
+        self.assertEqual(self.receipt_text(self.a), head)
 
     def test_codex_children_and_goal(self):
         root = self.a / '.codex'

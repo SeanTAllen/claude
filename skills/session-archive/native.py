@@ -180,10 +180,7 @@ def claude_transcript_name(project, uid):
 
 
 def claude_files(home, uid, project):
-    # Returns the top-level local entries of session uid and the files under them. The entries are
-    # each transcript of uid in any project, each transcript's folder, the session folder in the
-    # archived copy's project, and the side folders. Unlike discover(), it allows any number of
-    # transcripts, including none.
+    # Unlike discover(), this allows any number of transcripts, including none.
     transcripts = root_files('claude', home, uid)
     candidates = {*transcripts, *(path.with_suffix('') for path in transcripts),
                   home / claude_transcript_name(project, uid).removesuffix('.jsonl'),
@@ -213,8 +210,8 @@ def claude_open_records(home, uid):
     for path in sorted(folder.glob('*.json')) if folder.is_dir() else []:
         entry = read_record(path)
         if entry is UNREADABLE:
-            # The file name gives the process. The record can belong to any session, so it counts
-            # as open while that process runs.
+            # The file name is the PID. The record can belong to any session, so it counts as open
+            # while that process runs.
             pid = int(path.stem) if path.stem.isascii() and path.stem.isdigit() else 0
             if valid_pid(pid) and process_running(pid, None):
                 found.append((path, f'the record cannot be read and process {pid} is running'))
@@ -226,9 +223,10 @@ def claude_open_records(home, uid):
             found.append((path, 'the record has no valid process ID'))
         elif other_namespace(domain, record_domain):
             # The record's PID is a number in another PID namespace, so it cannot be looked up
-            # here. A process that started before this system booted cannot be running.
+            # here. A process on this machine that started before the last boot cannot be running.
             started_at = entry.get('startedAt')
-            same_machine = domain is not None and record_domain.split(':')[:2] == domain.split(':')[:2]
+            machine = domain.split(':')[1] if domain is not None else ''
+            same_machine = machine != '' and record_domain.split(':')[:2] == ['linux', machine]
             if not (same_machine and booted is not None and isinstance(started_at, (int, float))
                     and not isinstance(started_at, bool) and started_at / 1000 < booted):
                 found.append((path, f'process {pid} belongs to another PID namespace and cannot be checked from here'))
@@ -243,7 +241,8 @@ def other_namespace(domain, record_domain):
     if domain is not None:
         return record_domain != domain
     # This system is not Linux. Claude Code writes a pidDomain with a machine ID and a PID namespace
-    # only on Linux, so such a record comes from a Linux container or WSL.
+    # only on Linux, so such a record comes from a Linux system that shares this profile, such as a
+    # container or WSL.
     return record_domain.startswith('linux:') and record_domain.count(':') >= 2
 
 
@@ -275,7 +274,7 @@ def read_record(path):
             if not stat.S_ISREG(info.st_mode) or info.st_size > RECORD_LIMIT:
                 return UNREADABLE
             entry = json.loads(path.read_text(encoding='utf-8'))
-            return entry if isinstance(entry, dict) else None
+            return entry if isinstance(entry, dict) else UNREADABLE
         except FileNotFoundError:
             return None
         except (OSError, ValueError, RecursionError):
