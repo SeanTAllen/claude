@@ -434,7 +434,7 @@ def _find_claude_transcript(base, session_id):
     return [newest] if newest is not None else []
 
 
-# Coupled with skills/session-archive/native.py (primary_id): both match Codex
+# Coupled with skills/session-archive/native.py (CODEX_ROLLOUT): both match Codex
 # rollout filenames with optional _<uuid> suffixes. Updating only this file
 # leaves session-archive failing to locate or validate matching Codex rollouts.
 def _matches_codex_transcript_name(name, session_id):

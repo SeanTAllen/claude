@@ -19,8 +19,27 @@ class ArchiveError(Exception):
     pass
 
 
+class LocalConflict(ArchiveError):
+    pass
+
+
+class LocalDiffers(ArchiveError):
+    # The profile holds a version of the session that differs from the archived revision.
+    pass
+
+
+def shell_safe(text, windows):
+    # Whether the quoting in session-archive's shell_command keeps `text` intact in the shell that runs the printed
+    # command. Inside single quotes, fish treats \\ and \' as escapes. PowerShell 5.1 does not escape a double quote
+    # that it passes to a native program.
+    return text.isprintable() and not set(text) & set('"' if windows else '\\')
+
+
+UUID_PATTERN = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+
+
 def session_id(value):
-    if not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', value):
+    if not isinstance(value, str) or not re.fullmatch(UUID_PATTERN, value):
         raise ArchiveError("Supply a full lowercase session UUID.")
     return str(uuid.UUID(value))
 
@@ -74,15 +93,22 @@ def db_home(tool, home):
     return directory.resolve()
 
 
-# Coupled with skills/zulip/zulip-session-info.py (_find_claude_transcript,
-# _matches_codex_transcript_name, _find_codex_transcript): both match Claude
-# Code projects/*/<id>.jsonl paths and Codex sessions/ rollout filenames with
-# optional _<uuid> suffixes. Updating only this file leaves
-# zulip-session-info.py reporting unknown model and effort.
+# After a revert, Codex adds a second rollout ID to the file name, after an underscore.
+#
+# Coupled with skills/zulip/zulip-session-info.py (_matches_codex_transcript_name): both match Codex rollout
+# filenames with optional _<uuid> suffixes. Updating only this file leaves zulip-session-info.py reporting
+# unknown model and effort.
+CODEX_ROLLOUT = re.compile(
+    r'rollout-(?P<stamp>[0-9T.:-]+)-(?P<thread>[a-f0-9-]{36})(?:_[a-f0-9-]{36})?\.jsonl(?:\.zst)?')
+
+
+# Coupled with skills/zulip/zulip-session-info.py (_find_claude_transcript, _find_codex_transcript): both
+# treat Claude Code projects/*/<id>.jsonl and a Codex rollout under sessions/ as the transcript of its session.
+# Updating only this file leaves zulip-session-info.py reporting unknown model and effort.
 def primary_id(tool, name):
     if tool == 'codex' and name.startswith(('sessions/', 'archived_sessions/')):
-        match = re.fullmatch(r'rollout-[0-9T.:-]+-([a-f0-9-]{36})(?:_[a-f0-9-]{36})?\.jsonl(?:\.zst)?', name.split('/')[-1])
-        return match[1] if match else None
+        match = CODEX_ROLLOUT.fullmatch(name.split('/')[-1])
+        return match['thread'] if match else None
     if tool == 'claude' and name.startswith('projects/') and name.count('/') == 2:
         return Path(name).stem if name.endswith('.jsonl') else None
     if tool == 'agy' and name.startswith('conversations/') and name.endswith('.db'):
@@ -107,6 +133,17 @@ def rollout_stream(path):
             yield proc.stdout
         finally:
             proc.stdout.close()
+
+
+def decompress_rollout(path, archived_name, target):
+    with target.open('xb') as output:
+        if not archived_name.endswith('.zst'):
+            with path.open('rb') as source:
+                shutil.copyfileobj(source, output)
+            return
+        require_zstd()
+        if subprocess.run(['zstd', '-dcq', '--', str(path)], stdout=output).returncode:
+            raise ArchiveError(f"zstd could not decompress {archived_name}.")
 
 
 def _parse_json_record(line, path):
@@ -419,7 +456,7 @@ def discover(tool, home, uid):
                 require_zstd()
                 subprocess.run(['zstd', '-tq', '--', str(path)], check=True)
             header = rollout_header(path)
-            if header['payload'].get('id') != member:
+            if codex_thread_id(header) != member:
                 raise ArchiveError(f"Rollout identity differs from its filename: {member}")
         add_tree(files, home, path)
         if tool == 'claude':
@@ -514,7 +551,7 @@ def native_settings(tool, uid, primary, home):
         for index, row in enumerate(read_jsonl(primary)):
             data = row.get('payload')
             if index == 0:
-                if row.get('type') != 'session_meta' or not isinstance(data, dict) or data.get('id') != uid:
+                if row.get('type') != 'session_meta' or not isinstance(data, dict) or codex_thread_id(row) != uid:
                     raise ArchiveError("Codex rollout metadata does not match the selected ID.")
                 matched_id = True
                 cwd = _non_blank_str(data.get('cwd'))
@@ -585,27 +622,16 @@ def cli_version(tool):
     return (result.stdout or result.stderr).strip().splitlines()[0]
 
 
-def _is_forbidden_model_char(ch):
-    code = ord(ch)
-    return (
-        code < 32
-        or 127 <= code <= 159
-        or 0xD800 <= code <= 0xDFFF
-        or code in (0x061C, 0x200E, 0x200F)
-        or 0x202A <= code <= 0x202E
-        or 0x2066 <= code <= 0x2069
-        # PowerShell treats U+2018-U+201B as single-quote delimiters.
-        or 0x2018 <= code <= 0x201B
-    )
-
-
 # Coupled with skills/zulip/zulip-session-info.py (_restart_command_for): both
 # format CLI resume commands for Claude Code, Codex, and Antigravity. Updating
 # only this file leaves zulip-session-info.py printing invalid restart commands.
 def resume_args(tool, uid, model, effort):
     if (not isinstance(model, str) or not model or model != model.strip()
             or model.startswith('-') or model.splitlines() != [model]
-            or any(_is_forbidden_model_char(ch) for ch in model)):
+            # A model saved on one system can be printed for the other, so it must suit both shells.
+            or not (shell_safe(model, False) and shell_safe(model, True))
+            # PowerShell treats U+2018-U+201B as single-quote delimiters.
+            or any(0x2018 <= ord(ch) <= 0x201B for ch in model)):
         raise ArchiveError("Invalid model in session settings.")
     if not isinstance(effort, str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,31}', effort):
         raise ArchiveError(f"Invalid {tool} reasoning effort: {effort!r}")
@@ -627,6 +653,9 @@ TABLES = {
               ('goals_1.sqlite', 'thread_goal_continuation_deferrals', 'thread_id')],
     'claude': [],
 }
+
+# Like a Codex fork, a copy has no goal. Codex starts a turn for an active goal when the session resumes.
+CODEX_COPY_DROPPED_TABLES = {'thread_goals', 'thread_goal_continuation_deferrals'}
 
 
 def json_value(value):
@@ -697,7 +726,7 @@ def install_rows(tool, home, members, data):
                 existing = db.execute(f'SELECT * FROM {alias}.{table} WHERE {key}=?', (source[key],)).fetchone()
                 if existing is not None:
                     if tuple(existing) != values:
-                        raise ArchiveError(f"Conflicting local {table} record for {source[key]}.")
+                        raise LocalConflict(f"Conflicting local {table} record for {source[key]}.")
                     continue
                 db.execute(f"INSERT INTO {alias}.{table} ({','.join(cols)}) VALUES ({','.join('?' for _ in cols)})", values)
         yield
@@ -716,11 +745,167 @@ def rollout_header(path):
     return first
 
 
+CODEX_WINDOW_KEYS = ('window_id', 'first_window_id', 'previous_window_id')
+QUOTED_UUID = re.compile(rb'(?<!\\)"(' + UUID_PATTERN.encode() + rb')"')
+IMAGE_FOLDER = re.compile(rb'(?<=[/\\])(generated_images(?:/|(?:\\\\)+))(' + UUID_PATTERN.encode() + rb')(?![0-9a-f-])')
+
+
+def codex_parent_ids(header):
+    # The sessions that a rollout's header names as its parent or root. A fork names its source only in
+    # forked_from_id and is not a sub-agent of it.
+    payload = header['payload']
+    source = payload.get('source')
+    subagent = source.get('subagent') if isinstance(source, dict) else None
+    spawn = subagent.get('thread_spawn') if isinstance(subagent, dict) else None
+    values = [payload.get('parent_thread_id'), codex_root_id(header),
+              spawn.get('parent_thread_id') if isinstance(spawn, dict) else None]
+    values = [value for value in values if value is not None]
+    if not all(isinstance(value, str) and re.fullmatch(UUID_PATTERN, value) for value in values):
+        raise ArchiveError("A Codex rollout header has a parent or root ID that is not a UUID.")
+    return set(values)
+
+
+def codex_thread_id(header):
+    return header['payload'].get('id')
+
+
+def codex_history_base(header):
+    # The earlier part of a forked or reverted rollout's history: the other rollout's ID and the point where
+    # that part ends.
+    return header['payload'].get('history_base')
+
+
+def codex_root_id(header):
+    return header['payload'].get('session_id')
+
+
+# Sessions from multi-agent versions other than v2 refer to sub-agents inside tool call text. A copy keeps that text,
+# so a resumed copy could send messages to the original's sub-agents. These tools exist only in those versions.
+CODEX_OLDER_AGENT_TOOLS = {'send_input', 'resume_agent', 'close_agent'}
+
+
+def codex_unsupported_sub_agent(header):
+    # For the header of a sub-agent. A main session's header records the multi-agent version that the model used,
+    # whether or not the session has sub-agents.
+    return header['payload'].get('multi_agent_version') != 'v2'
+
+
+def codex_archived(name):
+    return name.startswith('archived_sessions/')
+
+
+CODE_MODE_OLDER_CALL = re.compile(r'''tools\s*(?:\.|\[\s*\\?["'])multi_agent_v1__''')
+
+
+def codex_older_agent_call(record):
+    # Codex puts the older tools in the multi_agent_v1 namespace. In code mode, a script in the exec tool calls them
+    # as tools.multi_agent_v1__<name>. Other text, such as a shell command that searches for that name, does not
+    # match. Codex's own v2 tools have no namespace or the collaboration namespace. A tool from an MCP server or
+    # another namespace can have the name wait_agent or a name in CODEX_OLDER_AGENT_TOOLS. The older wait_agent takes
+    # the IDs of the agents to wait on. The v2 wait_agent takes only a timeout.
+    payload = record.get('payload')
+    if (record.get('type') != 'response_item' or not isinstance(payload, dict)
+            or payload.get('type') not in ('function_call', 'custom_tool_call')):
+        return False
+    if payload.get('namespace') == 'multi_agent_v1':
+        return True
+    if payload.get('name') == 'exec' and payload.get('namespace') is None and any(
+            isinstance(payload.get(key), str) and CODE_MODE_OLDER_CALL.search(payload[key])
+            for key in ('arguments', 'input')):
+        return True
+    if payload.get('namespace') not in (None, 'collaboration'):
+        return False
+    if payload.get('name') == 'wait_agent':
+        try:
+            arguments = json.loads(payload.get('arguments') or payload.get('input') or '{}')
+        except (TypeError, ValueError, RecursionError):
+            return False
+        return isinstance(arguments, dict) and bool({'ids', 'targets'} & set(arguments))
+    return payload.get('name') in CODEX_OLDER_AGENT_TOOLS
+
+
+def codex_side_chat(header):
+    # A side chat is a fork that stays attached to its source session. Codex attaches a copy of it to the
+    # same source.
+    return bool(header['payload'].get('attached_thread'))
+
+
+def codex_fork_source(header):
+    source = header['payload'].get('forked_from_id')
+    return source if isinstance(source, str) and re.fullmatch(UUID_PATTERN, source) else None
+
+
+def codex_window_ids(record):
+    # The context window IDs in a session_meta or compacted record. The same key names elsewhere, such as in
+    # tool output, are not window IDs.
+    payload = record.get('payload')
+    if not isinstance(payload, dict):
+        return []
+    if record.get('type') == 'session_meta' and isinstance(payload.get('context_window'), dict):
+        values = [payload['context_window'].get('window_id')]
+    elif record.get('type') == 'compacted':
+        values = [payload.get(key) for key in CODEX_WINDOW_KEYS]
+    else:
+        return []
+    values = [value for value in values if value is not None]
+    if not all(isinstance(value, str) and re.fullmatch(UUID_PATTERN, value) for value in values):
+        raise ArchiveError("A Codex rollout has a context window ID that is not a UUID.")
+    return values
+
+
+def rewrite_codex_ids(line, ids, threads):
+    # Replaces each JSON string that is exactly an ID in ids, and each thread ID that names a folder under
+    # generated_images in a path. An ID inside other text stays.
+    def token(match):
+        new = ids.get(match[1].decode())
+        return b'"' + new.encode() + b'"' if new else match[0]
+    def image(match):
+        old = match[2].decode()
+        return match[1] + ids[old].encode() if old in threads else match[0]
+    return IMAGE_FOLDER.sub(image, QUOTED_UUID.sub(token, line))
+
+
+def codex_copyable(name):
+    return primary_id('codex', name) is not None or name.startswith('generated_images/')
+
+
+def codex_old_ids(line, old):
+    # The IDs in `old` that a rollout line still has as a whole JSON string or key. Returns an empty set for a
+    # line that is not valid JSON.
+    try:
+        record = json.loads(line)
+    except (ValueError, RecursionError):
+        return set()
+    found = set()
+    stack = [record]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            found.update(key for key in item if key in old)
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, str) and item in old:
+            found.add(item)
+    return found
+
+
+def codex_copy_name(name, ids):
+    # The name of a copied rollout or generated image. Drops any _<id> suffix and .zst. Call only when no copied
+    # rollout has a history_base, because only a history_base refers to the suffix ID.
+    thread = primary_id('codex', name)
+    if thread is None:
+        parts = name.split('/')
+        return '/'.join([parts[0], ids[parts[1]], *parts[2:]])
+    folder, _, base = name.rpartition('/')
+    return f"{folder}/rollout-{CODEX_ROLLOUT.fullmatch(base)['stamp']}-{ids[thread]}.jsonl"
+
+
 def standalone_rollout(home, path, scratch, watched):
     check_path(path)
     stamp = file_stamp(path)
     header = rollout_header(path)
-    if header['payload'].get('history_base') is None:
+    if codex_history_base(header) is None:
         return path
     segments = []
     visited = set()
@@ -738,9 +923,9 @@ def standalone_rollout(home, path, scratch, watched):
             watched[current] = file_stamp(current)
             meta = rollout_header(current)
         owner = primary_id('codex', current.relative_to(home).as_posix())
-        if owner is None or meta['payload'].get('id') != owner:
+        if owner is None or codex_thread_id(meta) != owner:
             raise ArchiveError("A Codex prefix has the wrong thread ID.")
-        base = meta['payload'].get('history_base')
+        base = codex_history_base(meta)
         if base is None:
             segments.append((current, limit, end, 0))
             break
