@@ -1747,6 +1747,173 @@ class SessionArchiveTest(unittest.TestCase):
             with self.assertRaisesRegex(native.ArchiveError, '^Codex compressed rollouts need zstd'):
                 self.command('save', fork)
 
+    def fork_refusal(self, current, uid):
+        os.environ['CODEX_THREAD_ID'] = current
+        return self.assertRaisesRegex(native.ArchiveError, f'This session, {current.strip()}, comes from a fork of {uid} or of '
+                                      f'one of its sub-agents. Saving {uid} does not save this session.')
+
+    def test_fork_refuses_saving_its_source(self):
+        self.codex_family()
+        fork, side = '44444444-2222-4333-8444-555555555555', '55555555-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': UID})
+        self.codex_rollout(side, {'session_id': side, 'forked_from_id': UID, 'attached_thread': True})
+        for current in (fork, side):
+            with self.subTest(current=current):
+                with self.fork_refusal(current, UID) as raised:
+                    self.command('save', UID)
+                self.assertIn(f'To save this session, run save {current}.', str(raised.exception))
+                with self.fork_refusal(current, UID):
+                    self.command('save', UID, '--as-copy')
+                self.assertRegex(self.command('save', current), '^(Saved|Already saved)')
+        # A sub-agent of the source saves its main session, which includes the sub-agent.
+        os.environ['CODEX_THREAD_ID'] = CHILD
+        self.assertRegex(self.command('save', UID), '^(Saved|Already saved)')
+
+    def test_sub_agent_of_fork_and_fork_of_fork_and_fork_of_sub_agent(self):
+        self.codex_family()
+        fork, fork_child = '44444444-2222-4333-8444-555555555555', '55555555-2222-4333-8444-555555555555'
+        second, of_child = '66666666-2222-4333-8444-555555555555', '88888888-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': UID})
+        self.codex_rollout(fork_child, {'session_id': fork, 'parent_thread_id': fork, 'multi_agent_version': 'v2'})
+        self.codex_rollout(second, {'session_id': second, 'forked_from_id': fork})
+        self.codex_rollout(of_child, {'session_id': of_child, 'forked_from_id': CHILD})
+        for current, uid, target in ((fork_child, UID, fork), (second, UID, second), (second, fork, second),
+                                     (of_child, UID, of_child), (of_child, CHILD, of_child)):
+            with self.subTest(current=current, uid=uid):
+                with self.fork_refusal(current, uid) as raised:
+                    self.command('save', uid)
+                self.assertIn(f'run save {target}.', str(raised.exception))
+        os.environ['CODEX_THREAD_ID'] = fork_child
+        self.assertRegex(self.command('save', fork), '^(Saved|Already saved)')
+
+    def spawn_edge(self, parent, child):
+        with contextlib.closing(sqlite3.connect(self.a / '.codex/state_5.sqlite')) as db, db:
+            db.execute('insert into thread_spawn_edges values (?,?)', (parent, child))
+
+    def test_forked_sub_agents_save_their_parents(self):
+        self.codex_family()
+        v2, legacy = '44444444-2222-4333-8444-555555555555', '55555555-2222-4333-8444-555555555555'
+        self.codex_rollout(v2, {'session_id': UID, 'parent_thread_id': CHILD, 'forked_from_id': CHILD,
+                                'multi_agent_version': 'v2'})
+        self.codex_rollout(legacy, {'session_id': legacy, 'forked_from_id': CHILD,
+                                    'source': {'subagent': {'thread_spawn': {'parent_thread_id': CHILD}}}})
+        self.spawn_edge(CHILD, v2)
+        self.spawn_edge(CHILD, legacy)
+        for current in (v2, legacy):
+            for uid in (CHILD, UID):
+                with self.subTest(current=current, uid=uid):
+                    os.environ['CODEX_THREAD_ID'] = current
+                    self.assertRegex(self.command('save', uid), '^(Saved|Already saved)')
+                    self.assertIn(current, self.archived_manifest(uid)['members'])
+
+    def test_older_style_fork_and_its_sub_agent_refuse_the_source(self):
+        self.codex_family()
+        fork, child = '44444444-2222-4333-8444-555555555555', '55555555-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': UID, 'forked_from_id': UID})
+        self.codex_rollout(child, {'session_id': UID, 'parent_thread_id': fork, 'multi_agent_version': 'v2'})
+        for current, target in ((fork, fork), (child, fork)):
+            with self.subTest(current=current):
+                with self.fork_refusal(current, UID) as raised:
+                    self.command('save', UID)
+                self.assertIn(f'run save {target}.', str(raised.exception))
+
+    def test_fork_refusal_fails_open(self):
+        self.codex_family()
+        fork, child = '44444444-2222-4333-8444-555555555555', '55555555-2222-4333-8444-555555555555'
+        broken = '66666666-2222-4333-8444-555555555555'
+        # The fork is not on this machine, so the walk from its sub-agent stops at the fork and cannot find UID.
+        self.codex_rollout(child, {'session_id': fork, 'parent_thread_id': fork, 'multi_agent_version': 'v2'})
+        self.codex_rollout(broken, {'session_id': broken, 'forked_from_id': 'not-a-uuid'})
+        # A fork of a session whose header has a parent that is not a UUID.
+        bad_parent, fork_of_bad = '77777777-3333-4333-8444-555555555555', '99999999-3333-4333-8444-555555555555'
+        self.codex_rollout(bad_parent, {'session_id': bad_parent, 'parent_thread_id': 'not-a-uuid'})
+        self.codex_rollout(fork_of_bad, {'session_id': fork_of_bad, 'forked_from_id': bad_parent})
+        for current in (child, broken, fork_of_bad):
+            with self.subTest(current=current):
+                os.environ['CODEX_THREAD_ID'] = current
+                self.assertRegex(self.command('save', UID), '^(Saved|Already saved)')
+        os.environ.pop('CODEX_THREAD_ID')
+        self.assertRegex(self.command('save', UID), '^(Saved|Already saved)')
+
+    def garbage_rollout(self, session):
+        folder = self.a / '.codex/sessions/2026/12/02'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f'rollout-2026-12-02T12-00-00-{session}.jsonl').write_text('not json\n')
+
+    def test_unreadable_ancestor_does_not_block_an_unrelated_save(self):
+        self.codex_family()
+        fork, broken = '44444444-2222-4333-8444-555555555555', '66666666-2222-4333-8444-555555555555'
+        self.garbage_rollout(broken)
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': broken})
+        os.environ['CODEX_THREAD_ID'] = fork
+        self.assertRegex(self.command('save', UID), '^(Saved|Already saved)')
+
+    def test_fork_refusal_stays_quiet_when_the_session_to_save_is_unknown(self):
+        # A legacy sub-agent forked from UID: its parent's header cannot be read, so the session to save is unknown.
+        self.codex_family()
+        legacy, parent = '44444444-2222-4333-8444-555555555555', '66666666-2222-4333-8444-555555555555'
+        self.garbage_rollout(parent)
+        self.codex_rollout(legacy, {'session_id': legacy, 'forked_from_id': UID,
+                                    'source': {'subagent': {'thread_spawn': {'parent_thread_id': parent}}}})
+        os.environ['CODEX_THREAD_ID'] = legacy
+        self.assertRegex(self.command('save', UID), '^(Saved|Already saved)')
+
+    def test_sub_agent_saves_its_main_session_reached_through_a_fork(self):
+        # The sub-agent's fork source comes from its own main session, and saving that main session includes the
+        # sub-agent.
+        self.codex_family()
+        other_fork, child = '44444444-2222-4333-8444-555555555555', '55555555-2222-4333-8444-555555555555'
+        self.codex_rollout(other_fork, {'session_id': other_fork, 'forked_from_id': UID})
+        self.codex_rollout(child, {'session_id': UID, 'parent_thread_id': UID, 'forked_from_id': other_fork,
+                                   'multi_agent_version': 'v2'})
+        self.spawn_edge(UID, child)
+        os.environ['CODEX_THREAD_ID'] = child
+        self.assertRegex(self.command('save', UID), '^(Saved|Already saved)')
+        # The fork source itself is another session, which saving does not include.
+        with self.fork_refusal(child, other_fork) as raised:
+            self.command('save', other_fork)
+        self.assertIn(f'run save {UID}.', str(raised.exception))
+
+    def test_sub_agent_saves_an_intermediate_parent_reached_through_a_fork(self):
+        # G is a sub-agent of CHILD, forked from a fork of CHILD. Saving CHILD includes G through the spawn edge.
+        self.codex_family()
+        fork, grandchild = '44444444-2222-4333-8444-555555555555', '55555555-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': CHILD})
+        self.codex_rollout(grandchild, {'session_id': UID, 'parent_thread_id': CHILD, 'forked_from_id': fork,
+                                        'multi_agent_version': 'v2'})
+        self.spawn_edge(CHILD, grandchild)
+        os.environ['CODEX_THREAD_ID'] = grandchild
+        self.assertRegex(self.command('save', CHILD), '^(Saved|Already saved)')
+        self.assertIn(grandchild, self.archived_manifest(CHILD)['members'])
+
+    def test_padded_thread_id_still_gets_the_fork_refusal(self):
+        self.codex_family()
+        fork = '44444444-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': UID})
+        with self.fork_refusal(f' {fork}\n', UID):
+            self.command('save', UID)
+
+    def test_copy_and_fork_refusals_each_apply_inside_a_fork_of_a_copy(self):
+        new_id, _ = self.saved_copy()
+        fork = '44444444-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': new_id})
+        os.environ['CODEX_THREAD_ID'] = fork
+        with self.assertRaisesRegex(native.ArchiveError, f'comes from a copy of a session that includes {UID}'):
+            self.command('save', UID)
+        with self.fork_refusal(fork, new_id):
+            self.command('save', new_id)
+
+    def test_copy_of_a_fork_refuses_the_fork_source(self):
+        self.codex_family()
+        fork = '44444444-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': UID})
+        self.command('save', fork)
+        copy = self.copy_id(self.command('restore', fork, '--as-copy'))
+        with self.fork_refusal(copy, UID) as raised:
+            self.command('save', UID)
+        self.assertIn(f'run save {copy}.', str(raised.exception))
+        self.assertRegex(self.command('save', copy), '^(Saved|Already saved)')
+
     def test_manifest_copy_link_is_validated(self):
         base = {'format': 1, 'tool': 'codex', 'id': UID, 'members': [UID, CHILD], 'files': {}}
         bad = [('codex', 'x'), ('codex', ['nope']), ('codex', [CHILD]), ('codex', [7]), ('claude', [OTHER])]
