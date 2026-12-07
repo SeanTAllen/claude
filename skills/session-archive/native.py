@@ -3,9 +3,12 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
+import time
 import tomllib
 import uuid
 from pathlib import Path, PurePosixPath
@@ -87,12 +90,18 @@ def primary_id(tool, name):
     return None
 
 
+def require_zstd():
+    if shutil.which('zstd') is None:
+        raise ArchiveError("Codex compressed rollouts need zstd on this machine. Install zstd and try again.")
+
+
 @contextlib.contextmanager
 def rollout_stream(path):
     if path.suffix != '.zst':
         with path.open('rb') as stream:
             yield stream
         return
+    require_zstd()
     with subprocess.Popen(['zstd', '-dcq', '--', str(path)], stdout=subprocess.PIPE) as proc:
         try:
             yield proc.stdout
@@ -154,6 +163,179 @@ def locate(uid):
     if len(found) != 1:
         raise ArchiveError(f"Found {len(found)} local sessions for {uid}. Expected exactly one.")
     return found[0]
+
+
+CLAUDE_SIDE_FOLDERS = ('file-history', 'tasks')
+
+
+def claude_side_folders(home, uid):
+    return [home / folder / uid for folder in CLAUDE_SIDE_FOLDERS]
+
+
+def claude_transcript_name(project, uid):
+    name = f'projects/{project}/{uid}.jsonl'
+    if len(safe_relative(name)) != 3:
+        raise ArchiveError("Invalid archive member path.")
+    return name
+
+
+def claude_files(home, uid, project):
+    # Unlike discover(), this allows any number of transcripts, including none.
+    transcripts = root_files('claude', home, uid)
+    candidates = {*transcripts, *(path.with_suffix('') for path in transcripts),
+                  home / claude_transcript_name(project, uid).removesuffix('.jsonl'),
+                  *claude_side_folders(home, uid)}
+    entries, seen = [], {}
+    for path in sorted(path for path in candidates if os.path.lexists(path)):
+        # On a case-insensitive filesystem two candidates can name one folder. List it once.
+        info = path.lstat()
+        same = seen.get((info.st_dev, info.st_ino))
+        if same is None or str(same).casefold() != str(path).casefold():
+            seen[(info.st_dev, info.st_ino)] = path
+            entries.append(path)
+    files = {}
+    for entry in entries:
+        add_tree(files, home, entry)
+    return entries, files
+
+
+def claude_open_records(home, uid):
+    # Returns (record path, reason, in another PID namespace) for each record that shows a process that may have session uid
+    # open. Claude Code records each running session in sessions/<pid>.json. A record can outlive
+    # its process, so a record counts as open only while its process may still run.
+    folder = home / 'sessions'
+    domain = pid_domain()
+    booted = boot_time() if domain else None
+    found = []
+    for path in sorted(folder.glob('*.json')) if folder.is_dir() else []:
+        entry = read_record(path)
+        if entry is UNREADABLE:
+            # The file name is the PID. The record can belong to any session, so it counts as open
+            # while that process runs.
+            pid = int(path.stem) if path.stem.isascii() and path.stem.isdigit() else 0
+            if valid_pid(pid) and process_running(pid, None):
+                found.append((path, f'the record cannot be read and process {pid} is running', False))
+            continue
+        if entry is None or entry.get('sessionId') != uid:
+            continue
+        pid, started, record_domain = entry.get('pid'), entry.get('procStart'), entry.get('pidDomain')
+        if not valid_pid(pid):
+            found.append((path, 'the record has no valid process ID', False))
+        elif other_namespace(domain, record_domain):
+            # The record's PID is a number in another PID namespace, so it cannot be looked up
+            # here. A process on this machine that started before the last boot cannot be running.
+            started_at = entry.get('startedAt')
+            machine = domain.split(':')[1] if domain is not None else ''
+            same_machine = machine != '' and record_domain.split(':')[:2] == ['linux', machine]
+            if not (same_machine and booted is not None and isinstance(started_at, (int, float))
+                    and not isinstance(started_at, bool) and started_at / 1000 < booted):
+                found.append((path, f'process {pid} belongs to another PID namespace and cannot be checked from here', True))
+        elif process_running(pid, started if isinstance(started, str) else None):
+            found.append((path, f'process {pid} is running', False))
+    return found
+
+
+def other_namespace(domain, record_domain):
+    if not isinstance(record_domain, str):
+        return False
+    if domain is not None:
+        return record_domain != domain
+    # This system is not Linux. Claude Code writes a pidDomain with a machine ID and a PID namespace
+    # only on Linux, so such a record comes from a Linux system that shares this profile, such as a
+    # container or WSL.
+    return record_domain.startswith('linux:') and record_domain.count(':') >= 2
+
+
+def valid_pid(pid):
+    return type(pid) is int and 0 < pid < 2**31
+
+
+def boot_time():
+    try:
+        for line in Path('/proc/stat').read_text().splitlines():
+            if line.startswith('btime '):
+                return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+UNREADABLE = object()
+
+
+RECORD_LIMIT = 64 * 1024
+
+
+def read_record(path):
+    # Claude Code rewrites a record in place on each status change, so a read can see a partial file.
+    for attempt in range(2):
+        try:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > RECORD_LIMIT:
+                return UNREADABLE
+            entry = json.loads(path.read_text(encoding='utf-8'))
+            return entry if isinstance(entry, dict) else UNREADABLE
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, RecursionError):
+            if attempt:
+                return UNREADABLE
+            time.sleep(0.025)
+
+
+def pid_domain():
+    # On Linux and WSL, Claude Code writes pidDomain as linux:<machine-id>:<PID namespace>, with an
+    # empty field for a value it cannot read. Its pidDomain on other systems does not identify the
+    # PID namespace, so there is nothing to compare.
+    if not sys.platform.startswith('linux'):
+        return None
+    try:
+        machine = Path('/etc/machine-id').read_text().strip()
+    except OSError:
+        machine = ''
+    try:
+        namespace = os.readlink('/proc/self/ns/pid')
+    except OSError:
+        namespace = ''
+    return f'linux:{machine}:{namespace}'
+
+
+def process_running(pid, started):
+    if os.name == 'nt':
+        # os.kill(pid, 0) sends CTRL_C_EVENT on Windows, so query the process instead.
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        process_query_limited_information, error_access_denied, still_active = 0x1000, 5, 259
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == error_access_denied
+        try:
+            code = wintypes.DWORD()
+            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == still_active
+        finally:
+            kernel32.CloseHandle(handle)
+    if Path('/proc/self/stat').is_file():
+        try:
+            fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+        except FileNotFoundError:
+            return False
+        except (OSError, IndexError):
+            return True
+        # The fields after the command name start at field 3, so fields[19] is field 22, the start
+        # time. A different start time means the PID now names another process.
+        return started is None or (len(fields) > 19 and fields[19] == started)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def file_stamp(path):
@@ -234,13 +416,14 @@ def discover(tool, home, uid):
         file_stamp(path)
         if tool == 'codex':
             if path.suffix == '.zst':
+                require_zstd()
                 subprocess.run(['zstd', '-tq', '--', str(path)], check=True)
             header = rollout_header(path)
             if header['payload'].get('id') != member:
                 raise ArchiveError(f"Rollout identity differs from its filename: {member}")
         add_tree(files, home, path)
         if tool == 'claude':
-            for folder in (path.with_suffix(''), home / 'file-history' / member, home / 'tasks' / member):
+            for folder in (path.with_suffix(''), *claude_side_folders(home, member)):
                 add_tree(files, home, folder)
         elif tool == 'agy':
             for part in (home / 'brain' / member, home / 'annotations' / (member + '.pbtxt')):
@@ -261,7 +444,7 @@ def is_allowed(tool, name, members, project):
         if parts[0] == 'projects' and len(parts) >= 3 and parts[1] == project:
             return ((len(parts) == 3 and parts[2].endswith('.jsonl') and parts[2][:-6] in members)
                     or (len(parts) >= 4 and parts[2] in members))
-        return len(parts) >= 3 and parts[0] in ('tasks', 'file-history') and parts[1] in members
+        return len(parts) >= 3 and parts[0] in CLAUDE_SIDE_FOLDERS and parts[1] in members
     if tool == 'agy':
         if len(parts) == 2:
             suffix = {'annotations': '.pbtxt', 'conversations': '.db'}.get(parts[0])

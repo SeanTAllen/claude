@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import native
@@ -20,6 +21,17 @@ CHUNK = 8 * 1024 * 1024
 MANIFEST_LIMIT = 32 * 1024 * 1024
 PREFIX = 'refs/heads/sessions/'
 TOOLS = ('claude', 'codex', 'agy')
+# The CLI can still be writing the current turn when a save starts from inside the session.
+CAPTURE_WAITS = (0.5, 1.0)
+CHANGED = ("The session changed during capture. Retry when the session runs nothing else: no other tool call, "
+           "background agent, or background task.")
+
+
+class SessionChanged(ArchiveError):
+    pass
+
+
+CAPTURE_ERRORS = (ArchiveError, OSError, ValueError, sqlite3.Error, subprocess.SubprocessError)
 
 
 def run(args, **kwargs):
@@ -113,11 +125,30 @@ def acquire_profile_lock(lock):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def write_receipt(path, revision):
+# A receipt lists the revisions whose data this machine holds: the revision it last saved or
+# restored and, while a save's push is unconfirmed, the commit that save created. If the push lands
+# but the save stops before it rewrites the receipt, that commit lets the next save continue.
+def read_receipt(path):
+    try:
+        return frozenset(path.read_text().split())
+    except FileNotFoundError:
+        return frozenset()
+
+
+def write_receipt(path, revisions):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
-        stream.write(revision)
+        stream.write('\n'.join(sorted(revisions)))
+        stream.flush()
+        os.fsync(stream.fileno())
     os.replace(stream.name, path)
+    if os.name != 'nt':
+        # The rename is durable only after the folder that holds it is synced.
+        folder = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
 
 
 def as_json(value):
@@ -149,18 +180,55 @@ def wal_stamps(home, files):
     return result
 
 
-def snapshot(repo, scratch, tool, home, args):
-    uid = args.session
+def session_state(tool, home, uid):
     members, files = native.discover(tool, home, uid)
+    return members, files, wal_stamps(home, files), native.scoped_rows(tool, home, members)
+
+
+def snapshot(repo, scratch, tool, home, args, version):
+    uid = args.session
+    try:
+        state = session_state(tool, home, uid)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        if not (exc.filename and Path(os.fsdecode(exc.filename)).is_relative_to(home)):
+            raise
+        # The CLI removed or replaced a session file between listing and reading it.
+        raise SessionChanged(f"{CHANGED} Last error: {exc}") from exc
+    rollout_stamps = {}
+
+    def changed():
+        try:
+            return (session_state(tool, home, uid) != state
+                    or any(native.file_stamp(path) != stamp for path, stamp in rollout_stamps.items()))
+        except CAPTURE_ERRORS:
+            # A file that disappears or is half written also means the session changed.
+            return True
+
+    try:
+        manifest, objects = capture(repo, scratch, tool, home, args, state, version, rollout_stamps)
+    except CAPTURE_ERRORS as exc:
+        if changed():
+            raise SessionChanged(f"{CHANGED} Last error: {exc}") from exc
+        raise
+    if changed():
+        raise SessionChanged(CHANGED)
+    encoded = as_json(manifest)
+    if len(encoded) > MANIFEST_LIMIT:
+        raise ArchiveError('Session metadata exceeds the supported manifest size.')
+    objects['manifest.json'] = put_object(repo, encoded)
+    entries = ''.join(f'100644 blob {oid}\t{name}\n' for name, oid in sorted(objects.items()))
+    return git(repo, 'mktree', input=entries.encode()).decode().strip()
+
+
+def capture(repo, scratch, tool, home, args, state, version, rollout_stamps):
+    uid = args.session
+    members, files, wals, rows = state
     primary, = (home / name for name in files if native.primary_id(tool, name) == uid)
-    wals = wal_stamps(home, files)
-    rows = native.scoped_rows(tool, home, members)
     histories = {}
-    watched = {}
     if tool == 'codex':
         for name in files:
             if native.primary_id(tool, name):
-                histories[home / name] = native.standalone_rollout(home, home / name, scratch, watched)
+                histories[home / name] = native.standalone_rollout(home, home / name, scratch, rollout_stamps)
     model, effort, cwd = native.native_settings(tool, uid, histories.get(primary, primary), home)
     model = args.model or model
     effort = args.effort or effort
@@ -169,7 +237,7 @@ def snapshot(repo, scratch, tool, home, args):
         raise ArchiveError(f"Supply {missing} from session {uid}. Use model-default only for a model with no effort setting.")
     native.resume_args(tool, uid, model, effort)
     manifest = dict(format=1, tool=tool, id=uid, members=members, model=model, effort=effort,
-                    cwd=cwd, version=native.cli_version(tool), files={}, rows=rows,
+                    cwd=cwd, version=version, files={}, rows=rows,
                     project=primary.parent.name if tool == 'claude' else None)
     objects = {}
     for name in sorted(files):
@@ -188,16 +256,20 @@ def snapshot(repo, scratch, tool, home, args):
                 parts = encode_file(repo, stream, objects)
         saved_name = name.removesuffix('.zst') if path != home / name else name
         manifest['files'][saved_name] = parts
-    if ((members, files) != native.discover(tool, home, uid) or wals != wal_stamps(home, files)
-            or rows != native.scoped_rows(tool, home, members)
-            or any(native.file_stamp(path) != stamp for path, stamp in watched.items())):
-        raise ArchiveError("The session changed during capture. Retry between turns.")
-    encoded = as_json(manifest)
-    if len(encoded) > MANIFEST_LIMIT:
-        raise ArchiveError('Session metadata exceeds the supported manifest size.')
-    objects['manifest.json'] = put_object(repo, encoded)
-    entries = ''.join(f'100644 blob {oid}\t{name}\n' for name, oid in sorted(objects.items()))
-    return git(repo, 'mktree', input=entries.encode()).decode().strip()
+    return manifest, objects
+
+
+def stable_snapshot(repo, scratch, tool, home, args):
+    # Read the CLI version before the retry loop, so that a missing CLI is not reported as a session change.
+    version = native.cli_version(tool)
+    for wait in (*CAPTURE_WAITS, None):
+        try:
+            # standalone_rollout fails when its output file exists, so each attempt needs its own folder.
+            return snapshot(repo, Path(tempfile.mkdtemp(dir=scratch)), tool, home, args, version)
+        except SessionChanged:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def save(remote, repo, scratch, args, available):
@@ -214,7 +286,7 @@ def save_locked(remote, repo, scratch, args, available, tool, home):
     prior = available.get((tool, uid))
     ref = PREFIX + tool + '/' + uid
     receipt = receipt_path(remote, tool, uid)
-    tree = snapshot(repo, scratch, tool, home, args)
+    tree = stable_snapshot(repo, scratch, tool, home, args)
     parents = []
     if prior:
         git(repo, 'fetch', '--quiet', '--depth=1', '--', 'archive', ref)
@@ -222,14 +294,23 @@ def save_locked(remote, repo, scratch, args, available, tool, home):
         if fetched != prior:
             raise ArchiveError("The remote archive changed during save. Retry.")
         if git(repo, 'rev-parse', prior + '^{tree}').decode().strip() == tree:
-            write_receipt(receipt, prior)
+            write_receipt(receipt, {prior})
             print(f"Already saved {tool} {uid} at {prior}.")
             return
-        if not receipt.is_file() or receipt.read_text() != prior:
-            raise ArchiveError("This machine has an older or unknown revision. The remote snapshot has been preserved.")
+        if prior not in read_receipt(receipt) and not (
+                tool == 'claude' and descends(home, uid, archived_transcript(repo, scratch, uid))):
+            hint = ("restore it. Restore moves this machine's copy of the session to a backup, including work that "
+                    "is not in the archive" if tool == 'claude' else 'restore it into a fresh profile')
+            raise ArchiveError(f"The latest archived revision of {uid} is one that this machine did not save or "
+                               f"restore. Save did not change the archive. To continue from it, {hint}.")
         parents = ['-p', prior]
     commit = git(repo, '-c', 'user.name=Session Archive', '-c', 'user.email=session-archive@localhost',
                  'commit-tree', tree, *parents, '-m', f'Save {tool} {uid}').decode().strip()
+    try:
+        write_receipt(receipt, {prior, commit} if prior else {commit})
+    except OSError as exc:
+        raise ArchiveError(f"Save could not record revision {commit} on this machine: {exc}. "
+                           "Save did not change the archive.") from exc
     leases = [f'--force-with-lease={ref}:{prior or ""}']
     updates = [commit + ':' + ref]
     if not prior:
@@ -237,8 +318,40 @@ def save_locked(remote, repo, scratch, args, available, tool, home):
         leases.append('--force-with-lease=' + owner + ':')
         updates.append(commit + ':' + owner)
     git(repo, 'push', '--atomic', '--quiet', *leases, '--', 'archive', *updates)
-    write_receipt(receipt, commit)
+    try:
+        write_receipt(receipt, {commit})
+    except OSError as exc:
+        raise ArchiveError(f"Saved {tool} {uid} at {commit}. Save could not record this revision on this machine: "
+                           f"{exc}.") from exc
     print(f"Saved {tool} {uid} at {commit}.")
+
+
+def descends(home, uid, archived):
+    # A Claude Code transcript only grows, and Claude Code appends to it whenever it changes the
+    # session's other files. So a local transcript that starts with the archived transcript and is
+    # longer descends from the archived revision, whatever the receipt says.
+    return archived is not None and any(continues(path, archived) for path in native.root_files('claude', home, uid))
+
+
+def archived_transcript(repo, scratch, uid):
+    manifest, _ = read_manifest(repo, 'claude', uid)
+    parts = manifest['files'].get(native.claude_transcript_name(manifest['project'], uid))
+    if parts is None:
+        return None
+    path = Path(tempfile.mkdtemp(dir=scratch)) / 'transcript'
+    stage(repo, path, parts)
+    return path
+
+
+def continues(local, archived):
+    # An empty archived transcript shows nothing about lineage.
+    if archived.stat().st_size == 0 or local.stat().st_size <= archived.stat().st_size:
+        return False
+    with local.open('rb') as longer, archived.open('rb') as prefix:
+        while chunk := prefix.read(CHUNK):
+            if longer.read(len(chunk)) != chunk:
+                return False
+    return True
 
 
 def blob(repo, name, maximum):
@@ -248,13 +361,29 @@ def blob(repo, name, maximum):
     return git(repo, 'cat-file', 'blob', spec)
 
 
-def extract(repo, scratch, tool, uid):
+def read_manifest(repo, tool, uid):
     m = json.loads(blob(repo, 'manifest.json', MANIFEST_LIMIT))
     if (m['format'], m['tool'], m['id']) != (1, tool, uid):
         raise ArchiveError("The archive manifest does not match its ref.")
     members = set(native.session_id(i) for i in m['members'])
     if uid not in members or not isinstance(m['files'], dict):
         raise ArchiveError("Incomplete archive manifest.")
+    return m, members
+
+
+def stage(repo, path, parts):
+    with path.open('xb') as stream:
+        for digest in parts:
+            if not re.fullmatch('[0-9a-f]{64}', digest):
+                raise ArchiveError("Invalid chunk digest.")
+            data = blob(repo, digest, CHUNK)
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ArchiveError("Corrupt archive chunk.")
+            stream.write(data)
+
+
+def extract(repo, scratch, tool, uid):
+    m, members = read_manifest(repo, tool, uid)
     roots = set()
     staged = {}
     for name, parts in m['files'].items():
@@ -266,14 +395,7 @@ def extract(repo, scratch, tool, uid):
                 raise ArchiveError("Multiple native histories for one ID.")
             roots.add(root)
         path = scratch / str(len(staged))
-        with path.open('xb') as stream:
-            for digest in parts:
-                if not re.fullmatch('[0-9a-f]{64}', digest):
-                    raise ArchiveError("Invalid chunk digest.")
-                data = blob(repo, digest, CHUNK)
-                if hashlib.sha256(data).hexdigest() != digest:
-                    raise ArchiveError("Corrupt archive chunk.")
-                stream.write(data)
+        stage(repo, path, parts)
         staged[name] = path
     if roots != members:
         raise ArchiveError("The archive lacks a native history for a session.")
@@ -345,13 +467,18 @@ def restore(remote, repo, scratch, uid, available):
     if len(tools) != 1:
         raise ArchiveError(f"Found {len(tools)} archived sessions for {uid}. Expected exactly one.")
     tool = tools[0]
-    git(repo, 'fetch', '--quiet', '--depth=1', '--', 'archive', PREFIX + tool + '/' + uid)
-    commit = git(repo, 'rev-parse', 'FETCH_HEAD').decode().strip()
-    manifest, staged = extract(repo, scratch, tool, uid)
     home = native.homes()[tool]
+    receipt = receipt_path(remote, tool, uid)
     with profile_lock(home):
-        install_snapshot(tool, uid, home, manifest, staged, scratch)
-        write_receipt(receipt_path(remote, tool, uid), commit)
+        git(repo, 'fetch', '--quiet', '--depth=1', '--', 'archive', PREFIX + tool + '/' + uid)
+        commit = git(repo, 'rev-parse', 'FETCH_HEAD').decode().strip()
+        manifest, staged = extract(repo, scratch, tool, uid)
+        install_snapshot(tool, uid, home, manifest, staged, scratch, commit, read_receipt(receipt))
+        try:
+            write_receipt(receipt, {commit})
+        except OSError as exc:
+            raise ArchiveError(f"Restored {tool} {uid} at {commit}. Restore could not record this revision on this "
+                               f"machine: {exc}. Run restore again before you resume the session.") from exc
     print(f"Restored {tool} {uid} at {commit}. Source CLI: {manifest['version']!r}")
     if manifest['cwd']:
         print(f"Source working directory: {manifest['cwd']!r}")
@@ -360,9 +487,105 @@ def restore(remote, repo, scratch, uid, available):
     print(shell_command(native.resume_args(tool, uid, manifest['model'], manifest['effort']), os.name == 'nt'))
 
 
-def install_snapshot(tool, uid, home, manifest, staged, scratch):
-    members = set(manifest['members'])
+def staged_name(home, name, staged):
+    # On a case-insensitive filesystem a local name can differ from the archived one only in case.
+    if name in staged:
+        return name
+    for candidate in staged:
+        if (candidate.casefold() == name.casefold() and os.path.exists(home / candidate)
+                and os.path.samefile(home / candidate, home / name)):
+            return candidate
+    return None
+
+
+def install_snapshot(tool, uid, home, manifest, staged, scratch, revision, held):
     native.resume_args(tool, uid, manifest['model'], manifest['effort'])
+    if tool == 'claude':
+        entries, files = native.claude_files(home, uid, manifest['project'])
+        matches = {name: staged_name(home, name, staged) for name in files}
+        if not all(match and identical(home / name, staged[match]) for name, match in matches.items()):
+            archived = staged.get(native.claude_transcript_name(manifest['project'], uid))
+            transcripts = native.root_files('claude', home, uid)
+            if len(transcripts) > 1:
+                raise ArchiveError(f"This machine has more than one transcript of session {uid}: "
+                                   f"{', '.join(map(str, transcripts))}. Restore into a fresh profile.")
+            if transcripts and (revision in held or descends(home, uid, archived)):
+                raise ArchiveError(f"This machine changed session {uid} after revision {revision[:12]}. "
+                                   "Save it instead, or restore into a fresh profile.")
+            if os.environ.get('CLAUDE_CODE_SESSION_ID', '').strip().lower() == uid:
+                raise ArchiveError(f"CLAUDE_CODE_SESSION_ID is {uid}. Run restore outside that session. "
+                                   "Restore would replace the session's files.")
+            records = native.claude_open_records(home, uid)
+            if records:
+                details = '; '.join(f'{path} ({reason})' for path, reason, _ in records)
+                advice = ("If a reason names another PID namespace, check from inside that container or sandbox "
+                          "whether the process still runs. " if any(elsewhere for _, _, elsewhere in records) else "")
+                raise ArchiveError(f"Claude Code may have session {uid} open: {details}. Exit any Claude Code process "
+                                   f"that has the session open, then restore again. {advice}Delete a record only after "
+                                   "the process it names has ended.")
+            replace_local(tool, uid, home, manifest, staged, scratch, entries)
+            return
+    install_files(tool, uid, home, manifest, staged, scratch)
+
+
+def replace_local(tool, uid, home, manifest, staged, scratch, entries):
+    root = home / 'session-archive-backups'
+    native.check_path(root)
+    root.mkdir(exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%dT%H%M%SZ-', time.gmtime()), dir=root))
+    print(f"Moving the previous local copy of session {uid} to {folder}.", flush=True)
+    moved = []
+    try:
+        for entry in entries:
+            target = folder / entry.relative_to(home)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            moved.append((entry, target))
+            os.replace(entry, target)
+        install_files(tool, uid, home, manifest, staged, scratch)
+    except BaseException as exc:
+        stranded = []
+        for entry, target in reversed(moved):
+            if not os.path.lexists(target):
+                continue
+            try:
+                if entry.is_dir() and not entry.is_symlink():
+                    remove_empty_folders(entry)
+                # Moving back never overwrites data written after the move. os.replace of a folder fails
+                # when the folder exists with content, and os.link fails when the file exists. In both
+                # cases the new data stays and the old copy stays in the backup. os.replace would
+                # overwrite a file, so each file goes back by os.link and unlink.
+                if target.is_dir():
+                    os.replace(target, entry)
+                else:
+                    os.link(target, entry)
+                    target.unlink()
+            except OSError:
+                stranded.append(entry)
+        if not stranded:
+            remove_empty_folders(folder)
+            with contextlib.suppress(OSError):
+                root.rmdir()
+            if isinstance(exc, Exception):
+                raise ArchiveError(f"Restore failed: {str(exc).rstrip('.')}. The previous local copy is back in "
+                                   "place.") from exc
+            raise
+        message = f"Some files of the previous local copy are still in {folder}."
+        if not isinstance(exc, Exception):
+            print(message, file=sys.stderr)
+            raise
+        raise ArchiveError(f"Restore failed: {str(exc).rstrip('.')}. {message}") from exc
+
+
+def remove_empty_folders(path):
+    for folder in sorted((p for p in path.rglob('*') if p.is_dir() and not p.is_symlink()), reverse=True):
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+    with contextlib.suppress(OSError):
+        path.rmdir()
+
+
+def install_files(tool, uid, home, manifest, staged, scratch):
+    members = set(manifest['members'])
     primary_names = {native.primary_id(tool, name): name for name in staged if native.primary_id(tool, name)}
     primary_paths = {home / name for name in primary_names.values()}
     local_members = set()
@@ -373,11 +596,12 @@ def install_snapshot(tool, uid, home, manifest, staged, scratch):
             local_members.add(member)
             if tool == 'codex':
                 local_primary[primary_names[member]] = native.selected_rollout(home, member, local_paths)
-            elif any(path.relative_to(home).as_posix() not in staged for path in local_paths):
+            elif any(staged_name(home, path.relative_to(home).as_posix(), staged) is None for path in local_paths):
                 raise ArchiveError(f"A local {tool} session already uses {member} at another path.")
     for member in local_members:
         existing_members, existing_files = native.discover(tool, home, member)
-        extra = {key for key in existing_files if key not in staged and not native.primary_id(tool, key)}
+        extra = {key for key in existing_files
+                 if staged_name(home, key, staged) is None and not native.primary_id(tool, key)}
         if set(existing_members) - members or extra:
             raise ArchiveError("The local session has additional histories or artifacts. Restore into a fresh profile.")
     if local_members:
