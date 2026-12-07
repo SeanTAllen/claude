@@ -1451,7 +1451,7 @@ class SessionArchiveTest(unittest.TestCase):
         # (archived cwd, named on POSIX, named on Windows)
         cases = (('/repo\x1b[31m', False, False), ("/tmp/a\\'b'; echo INJECTED; #", False, True),
                  ('/tmp/it\u2019s', True, True), ("/tmp/o'neil", True, True), ('/tmp/"q"', True, False),
-                 ('C:\\Users\\me\\repo', False, True))
+                 ('C:\\Users\\me\\repo', False, True), ('C:\\my repo\\', False, True))
         for index, (cwd, posix, windows) in enumerate(cases):
             with self.subTest(cwd=cwd):
                 uid = f'5555555{index}-2222-4333-8444-555555555555'
@@ -1779,6 +1779,32 @@ class SessionArchiveTest(unittest.TestCase):
                                         check=True, encoding='utf-8')
                 self.assertEqual(json.loads(result.stdout), [argument])
 
+    @unittest.skipUnless(os.name == 'nt' and shutil.which('powershell'), 'Windows PowerShell')
+    def test_windows_shell_safe_matches_powershell(self):
+        # What native.shell_safe accepts comes through Windows PowerShell intact, and what its trailing-backslash
+        # rule refuses does not.
+        candidates = ['a\\b', 'my model\\', 'a\\', 'x y\\z', 'x y\\\\', 'C:\\x y\\', 'it"s', 'a b']
+        accepted = [text for text in candidates if native.shell_safe(text, True)]
+        self.assertIn('a\\b', accepted)
+        command = archive.shell_command([sys.executable, '-c', 'import sys, json; print(json.dumps(sys.argv[1:]))',
+                                         *accepted], True)
+        result = subprocess.run(['powershell', '-NoProfile', '-Command', command], capture_output=True, text=True,
+                                check=True, encoding='utf-8')
+        self.assertEqual(json.loads(result.stdout), accepted)
+        for refused in ('my model\\', 'C:\\x y\\'):
+            with self.subTest(refused=refused):
+                self.assertFalse(native.shell_safe(refused, True))
+                command = archive.shell_command([sys.executable, '-c', 'import sys, json; print(json.dumps(sys.argv[1:]))',
+                                                 refused, 'next'], True)
+                result = subprocess.run(['powershell', '-NoProfile', '-Command', command], capture_output=True,
+                                        text=True, check=True, encoding='utf-8')
+                self.assertNotEqual(json.loads(result.stdout), [refused, 'next'])
+
+    def test_shell_safe_refuses_trailing_backslash_with_whitespace_on_windows(self):
+        self.assertFalse(native.shell_safe('my model\\', True))
+        self.assertTrue(native.shell_safe('my\\model', True))
+        self.assertTrue(native.shell_safe('model\\', True))
+
     def test_windows_command_doubles_every_single_quote(self):
         command = archive.shell_command(['codex', "it's", 'it\u2018s it\u2019s it\u201as it\u201bs'], True)
         self.assertEqual(command, "& 'codex' 'it''s' 'it\u2018\u2018s it\u2019\u2019s it\u201a\u201as it\u201b\u201bs'")
@@ -1877,14 +1903,85 @@ class SessionArchiveTest(unittest.TestCase):
         with self.assertRaisesRegex(native.ArchiveError, f'{CHILD} is from Antigravity'):
             self.command('restore', CHILD, '--as-copy')
 
+    def save_with_settings(self, uid, model, effort):
+        # Writes an archive with settings that save refuses.
+        with patch.object(native, 'resume_args', return_value=[]):
+            self.command('save', uid, f'--model={model}', f'--effort={effort}')
+
     def test_restore_as_copy_checks_settings_before_installing(self):
         folder, _ = self.codex_family()
-        self.command('save', UID)
+        self.save_with_settings(UID, 'test-model', 'Not An Effort')
         before = sorted(path.name for path in folder.iterdir())
-        with patch.object(native, 'resume_args', side_effect=native.ArchiveError('Invalid model in session settings.')):
-            with self.assertRaisesRegex(native.ArchiveError, 'Invalid model'):
-                self.command('restore', UID, '--as-copy')
+        with self.assertRaisesRegex(native.ArchiveError, 'Invalid codex reasoning effort'):
+            self.command('restore', UID, '--as-copy')
         self.assertEqual(sorted(path.name for path in folder.iterdir()), before)
+
+    def test_restore_installs_archive_whose_model_this_shell_cannot_keep(self):
+        windows = os.name == 'nt'
+        for index, (model, kept) in enumerate((('a\\b', windows), ('a"b', not windows))):
+            for as_copy in (False, True):
+                with self.subTest(model=model, as_copy=as_copy):
+                    self.at(self.a)
+                    uid = f'5555555{index}-2222-4333-8444-55555555555{int(as_copy)}'
+                    self.codex_rollout(uid, {'session_id': uid, 'cwd': '/repo'})
+                    self.save_with_settings(uid, model, 'high')
+                    self.at(self.b)
+                    with contextlib.suppress(FileExistsError):
+                        self.init_codex(self.b)
+                    output = self.command('restore', uid, *(['--as-copy'] if as_copy else []))
+                    self.at(self.a)
+                    self.assertIn('Restored codex', output)
+                    command = output.splitlines()[-1]
+                    args = re.findall("'((?:[^']|'')*)'", command) if windows else shlex.split(command)
+                    if kept:
+                        self.assertEqual(args[args.index('--model') + 1], model)
+                        self.assertNotIn('Archived model', output)
+                    else:
+                        self.assertNotIn('--model', args)
+                        self.assertIn("The command below does not include the archived model, because this machine's "
+                                      'shell can change the model name in a command. After the CLI starts, choose the '
+                                      'archived model in the CLI. The effort in the command is the effort recorded '
+                                      'with the archived model.', output)
+                        self.assertEqual('so that message runs on another model' in output, as_copy)
+                        self.assertIn(f'\nArchived model: {model}\n', output)
+                        self.assertLess(output.index('Archived model'), output.index(command))
+
+    def test_note_mentions_effort_only_when_the_command_has_one(self):
+        model = 'a"b' if os.name == 'nt' else 'a\\b'
+        self.codex_rollout(UID, {'session_id': UID})
+        self.save_with_settings(UID, model, 'model-default')
+        self.at(self.b)
+        self.init_codex(self.b)
+        output = self.command('restore', UID)
+        self.assertIn(f'choose the archived model in the CLI.\nArchived model: {model}\n', output)
+
+    def test_restore_still_refuses_other_bad_settings_before_installing(self):
+        cases = (('x\u2019y', 'high', 'Invalid model'), ('-x', 'high', 'Invalid model'),
+                 ('\x1b[31m', 'high', 'Invalid model'), ('test-model', 'Not An Effort', 'Invalid codex reasoning effort'))
+        for index, (model, effort, message) in enumerate(cases):
+            with self.subTest(model=model, effort=effort):
+                self.at(self.a)
+                uid = f'6666666{index}-2222-4333-8444-555555555555'
+                self.codex_rollout(uid, {'session_id': uid})
+                self.save_with_settings(uid, model, effort)
+                self.at(self.b)
+                with contextlib.suppress(FileExistsError):
+                    self.init_codex(self.b)
+                with self.assertRaisesRegex(native.ArchiveError, message):
+                    self.command('restore', uid)
+                self.assertEqual(list((self.b / '.codex').rglob(f'rollout-*{uid}*')), [])
+                self.at(self.a)
+
+    def test_resume_command_keeps_the_model_per_shell(self):
+        for model, posix, windows in (('a"b', True, False), ('a\\b', False, True), ('gpt-5', True, True)):
+            with self.subTest(model=model):
+                self.assertEqual(native.resume_command('codex', UID, model, 'high', False)[1], posix)
+                self.assertEqual(native.resume_command('codex', UID, model, 'high', True)[1], windows)
+        self.assertEqual(native.resume_command('codex', UID, 'a"b', 'high', True)[0],
+                         ['codex', 'resume', UID, '-c', 'model_reasoning_effort="high"'])
+        for model in (None, 'a\x00b', ' x'):
+            with self.subTest(model=model), self.assertRaises(native.ArchiveError):
+                native.resume_command('codex', UID, model, 'high', False)
 
     @unittest.skipUnless(shutil.which('zstd'), 'zstd unavailable')
     def test_restore_as_copy_of_compressed_rollout(self):
@@ -2518,7 +2615,7 @@ class SessionArchiveTest(unittest.TestCase):
         local = self.b / transcript.relative_to(self.a)
         local.parent.mkdir(parents=True)
         local.write_text('{"local": "b"}\n')
-        with patch.object(native, 'resume_args', side_effect=native.ArchiveError('Invalid model in session settings.')):
+        with patch.object(native, 'check_model', side_effect=native.ArchiveError('Invalid model in session settings.')):
             with self.assertRaisesRegex(native.ArchiveError, 'Invalid model'):
                 self.command('restore', UID)
         self.assertEqual(local.read_text(), '{"local": "b"}\n')
@@ -3195,6 +3292,10 @@ class SessionArchiveTest(unittest.TestCase):
             with self.subTest(bad_model=bad_model):
                 with self.assertRaisesRegex(native.ArchiveError, 'Invalid model'):
                     native.resume_args('codex', UID, bad_model, 'high')
+                # Restore checks with resume_command, and prints a model that it leaves out of the command.
+                for windows in (False, True):
+                    with self.assertRaisesRegex(native.ArchiveError, 'Invalid model'):
+                        native.resume_command('codex', UID, bad_model, 'high', windows)
 
     def test_codex_effort_precedence_clearing_and_malformed_records(self):
         root = self.a / '.codex'

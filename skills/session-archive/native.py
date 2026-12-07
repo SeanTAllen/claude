@@ -31,7 +31,10 @@ class LocalDiffers(ArchiveError):
 def shell_safe(text, windows):
     # Whether the quoting in session-archive's shell_command keeps `text` intact in the shell that runs the printed
     # command. Inside single quotes, fish treats \\ and \' as escapes. PowerShell 5.1 does not escape a double quote
-    # that it passes to a native program.
+    # that it passes to a native program, or a backslash at the end of an argument that it puts in double quotes
+    # because the argument has whitespace.
+    if windows and text.endswith('\\') and any(ch.isspace() for ch in text):
+        return False
     return text.isprintable() and not set(text) & set('"' if windows else '\\')
 
 
@@ -622,28 +625,41 @@ def cli_version(tool):
     return (result.stdout or result.stderr).strip().splitlines()[0]
 
 
-# Coupled with skills/zulip/zulip-session-info.py (_restart_command_for): both
-# format CLI resume commands for Claude Code, Codex, and Antigravity. Updating
-# only this file leaves zulip-session-info.py printing invalid restart commands.
 def resume_args(tool, uid, model, effort):
+    # A model saved on one system can be printed on the other, so it must suit both shells.
+    if isinstance(model, str) and not (shell_safe(model, False) and shell_safe(model, True)):
+        raise ArchiveError("Invalid model in session settings.")
+    return resume_command(tool, uid, model, effort, os.name == 'nt')[0]
+
+
+def check_model(model):
     if (not isinstance(model, str) or not model or model != model.strip()
-            or model.startswith('-') or model.splitlines() != [model]
-            # A model saved on one system can be printed for the other, so it must suit both shells.
-            or not (shell_safe(model, False) and shell_safe(model, True))
+            or model.startswith('-') or model.splitlines() != [model] or not model.isprintable()
             # PowerShell treats U+2018-U+201B as single-quote delimiters.
             or any(0x2018 <= ord(ch) <= 0x201B for ch in model)):
         raise ArchiveError("Invalid model in session settings.")
+
+
+# Coupled with skills/zulip/zulip-session-info.py (_restart_command_for): both
+# format CLI resume commands for Claude Code, Codex, and Antigravity. Updating
+# only this file leaves zulip-session-info.py printing invalid restart commands.
+def resume_command(tool, uid, model, effort, windows):
+    # Returns the resume command for PowerShell when `windows` is true, otherwise for a POSIX shell or fish, and
+    # whether the command includes the model. The command leaves out a model that the shell cannot keep intact.
+    check_model(model)
     if not isinstance(effort, str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,31}', effort):
         raise ArchiveError(f"Invalid {tool} reasoning effort: {effort!r}")
     args = {'claude': ['claude', '--resume', uid], 'codex': ['codex', 'resume', uid],
             'agy': ['agy', '--conversation', uid]}[tool]
-    args.extend(['--model', model])
+    model_kept = shell_safe(model, windows)
+    if model_kept:
+        args.extend(['--model', model])
     if effort != 'model-default':
         if tool == 'codex':
             args.extend(['-c', 'model_reasoning_effort=' + json.dumps(effort)])
         else:
             args.extend(['--effort', effort])
-    return args
+    return args, model_kept
 
 # The destination CLI owns its database schema and migrations.
 TABLES = {

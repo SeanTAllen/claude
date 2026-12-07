@@ -691,7 +691,7 @@ def restore(remote, repo, scratch, uid, available, as_copy):
         git(repo, 'fetch', '--quiet', '--depth=1', '--', 'archive', PREFIX + tool + '/' + uid)
         commit = git(repo, 'rev-parse', 'FETCH_HEAD').decode().strip()
         manifest, staged = extract(repo, scratch, tool, uid)
-        native.resume_args(tool, uid, manifest['model'], manifest['effort'])
+        native.resume_command(tool, uid, manifest['model'], manifest['effort'], os.name == 'nt')
         if as_copy:
             restore_copy(tool, uid, home, manifest, staged, scratch, commit)
             return
@@ -717,9 +717,20 @@ def restore(remote, repo, scratch, uid, available, as_copy):
 def print_resume(tool, manifest, prompt=None, cwd_label='Source working directory'):
     if manifest['cwd']:
         print(f"{cwd_label}: {manifest['cwd']!r}")
+    args, model_kept = native.resume_command(tool, manifest['id'], manifest['model'], manifest['effort'],
+                                             os.name == 'nt')
+    if not model_kept:
+        effort = ("" if manifest['effort'] == 'model-default' else
+                  " The effort in the command is the effort recorded with the archived model.")
+        first = (" The command gives the session its first message, so that message runs on another model."
+                 if prompt else "")
+        print("The command below does not include the archived model, because this machine's shell can change the "
+              f"model name in a command. After the CLI starts, choose the archived model in the CLI.{effort}{first}")
+        # check_model refuses unprintable characters, so printing the raw name cannot write control characters to
+        # the terminal.
+        print(f"Archived model: {manifest['model']}")
     if os.name == 'nt':
         print('Run in PowerShell:')
-    args = native.resume_args(tool, manifest['id'], manifest['model'], manifest['effort'])
     print(shell_command(args + ([prompt] if prompt else []), os.name == 'nt'))
 
 
@@ -756,20 +767,23 @@ def restore_copy(tool, uid, home, manifest, staged, scratch, commit):
           "\"Use current directory\" when Codex asks. The command's last argument is the copy's first message, "
           f"with rules that tell the copy to stay away from {uid}.")
     cwd = copy_manifest['cwd']
-    if cwd and native.shell_safe(cwd, os.name == 'nt'):
-        checkout = (f"{cwd} is the working directory of {uid}. Do not change files in {cwd} unless they are in your "
-                    "own checkout.")
-    else:
-        checkout = f"Do not change files in the checkout of {uid}."
+    named = (f"{cwd} is the working directory of {uid}. Do not change files in {cwd} unless they are in your own "
+             "checkout.")
+    unnamed = f"Do not change files in the checkout of {uid}."
     # The bot profile, agent-roster topic, and reservations are terms from skills/zulip/SKILL.md. If that file
     # renames them, the copy cannot match these rules to the original's Zulip state.
-    prompt = (f"This session is a copy of Codex session {uid}. Use your own CODEX_THREAD_ID, not an ID from this "
-              "history. Use your CODEX_THREAD_ID to save this session, to enroll your own Zulip bot, and to make "
-              f"your restart command. Do not use the Zulip bot profile, agent-roster topic, or reservations of "
-              f"{uid}. {checkout} Work only in your own checkout. Work on a new branch. Ask Sean before you push to "
-              "a branch or pull request that this history names. Do not use agent tools to resume, message, wait "
-              f"on, or close {uid} or any other session ID from this history. Wait for Sean before you continue any "
-              "task.")
+    def copy_prompt(checkout):
+        return (f"This session is a copy of Codex session {uid}. Use your own CODEX_THREAD_ID, not an ID from this "
+                "history. Use your CODEX_THREAD_ID to save this session, to enroll your own Zulip bot, and to make "
+                f"your restart command. Do not use the Zulip bot profile, agent-roster topic, or reservations of "
+                f"{uid}. {checkout} Work only in your own checkout. Work on a new branch. Ask Sean before you push to "
+                "a branch or pull request that this history names. Do not use agent tools to resume, message, wait "
+                f"on, or close {uid} or any other session ID from this history. Wait for Sean before you continue any "
+                "task.")
+    # The whole prompt is one argument, so the shell rule applies to it, not to the checkout path alone.
+    prompt = copy_prompt(named) if cwd else None
+    if prompt is None or not native.shell_safe(prompt, os.name == 'nt'):
+        prompt = copy_prompt(unnamed)
     print_resume(tool, copy_manifest, prompt, 'Original checkout')
 
 
