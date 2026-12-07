@@ -132,7 +132,7 @@ def _detect_harness(env, harness=None):
     return name, _validate_session_id(env_var, raw_id)
 
 
-# Coupled with skills/session-archive/native.py (resume_args): both format CLI
+# Coupled with skills/session-archive/native.py (resume_command): both format CLI
 # resume commands for Claude Code, Codex, and Antigravity. Updating only this
 # file leaves session-archive emitting invalid resume commands.
 # Emit bare resume commands without --model or --effort so
