@@ -35,9 +35,11 @@ class SessionArchiveTest(unittest.TestCase):
         self.remote = self.base / 'remote.git'
         subprocess.run(['git', 'init', '--quiet', '--bare', self.remote], check=True)
         self.env = self.enter(patch.dict(os.environ, {'SESSION_ARCHIVE_REMOTE': str(self.remote)}))
-        for key in ('CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_SQLITE_HOME'):
+        for key in ('CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_SQLITE_HOME', 'CLAUDE_CODE_SESSION_ID',
+                    'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID'):
             os.environ.pop(key, None)
         self.enter(patch.object(native, 'cli_version', return_value='fixture version'))
+        self.enter(patch.object(archive, 'CAPTURE_WAITS', (0, 0)))
         self.at(self.a)
 
     def enter(self, manager):
@@ -53,6 +55,13 @@ class SessionArchiveTest(unittest.TestCase):
         with patch.object(sys, 'argv', ['session-archive', *argv]), contextlib.redirect_stdout(output):
             archive.main()
         return output.getvalue()
+
+    def backups(self, home):
+        root = home / '.claude/session-archive-backups'
+        return sorted(root.iterdir()) if root.exists() else []
+
+    def revision(self, spec):
+        return subprocess.check_output(['git', '--git-dir', self.remote, 'rev-parse', spec], text=True).strip()
 
     def patch_recursive_json(self):
         real_loads = json.loads
@@ -107,11 +116,492 @@ class SessionArchiveTest(unittest.TestCase):
             new_refs = archive.refs(str(self.remote))
             self.assertNotEqual(new_refs, first)
             self.at(self.a)
-            with self.assertRaisesRegex(native.ArchiveError, 'older or unknown'):
+            # A save from inside the session leaves its own reply after the saved revision.
+            with transcript.open('a') as stream:
+                stream.write('{"tail": "a"}\n')
+            previous = transcript.read_bytes()
+            with self.assertRaisesRegex(native.ArchiveError, "did not save or restore.*restore moves this machine's copy"):
                 self.command('save', UID)
             self.assertEqual(archive.refs(str(self.remote)), new_refs)
-            with self.assertRaisesRegex(native.ArchiveError, 'differs'):
+            output = self.command('restore', UID)
+            self.assertEqual(transcript.read_bytes(), local.read_bytes())
+            backup, = self.backups(self.a)
+            self.assertIn(str(backup), output)
+            self.assertEqual((backup / transcript.relative_to(self.a / '.claude')).read_bytes(), previous)
+            self.assertEqual((backup / side.relative_to(self.a / '.claude')).read_bytes(), side.read_bytes())
+            self.assertEqual(unrelated.read_text(), 'unrelated private data')
+            self.assertEqual((self.a / '.claude/.credentials.json').read_text(), 'a private credential')
+            with transcript.open('a') as stream:
+                stream.write('{"turn": "a"}\n')
+            self.command('save', UID)
+            self.assertEqual(self.revision(f'refs/heads/sessions/claude/{UID}^'), new_refs['claude', UID])
+
+    def test_restore_refuses_local_changes_after_revision(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        with transcript.open('a') as stream:
+            stream.write('{"tail": "a"}\n')
+        before = transcript.read_bytes()
+        with self.assertRaisesRegex(native.ArchiveError, 'changed .* after revision'):
+            self.command('restore', UID)
+        self.assertEqual(transcript.read_bytes(), before)
+        self.assertEqual(self.backups(self.a), [])
+
+    def test_restore_moves_copy_from_another_project(self):
+        self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        other = self.b / '.claude/projects/-other' / (UID + '.jsonl')
+        other.parent.mkdir(parents=True)
+        other.write_text('{"local": "b"}\n')
+        self.command('restore', UID)
+        self.assertEqual(list((self.b / '.claude/projects').glob('*/' + UID + '.jsonl')),
+                         [self.b / '.claude/projects/-repo' / (UID + '.jsonl')])
+        backup, = self.backups(self.b)
+        self.assertEqual((backup / 'projects/-other' / (UID + '.jsonl')).read_text(), '{"local": "b"}\n')
+
+    def test_failed_replace_returns_local_copy(self):
+        transcript = self.claude()
+        archived = transcript.with_suffix('') / 'tool-results/output'
+        archived.parent.mkdir(parents=True)
+        archived.write_text('archived')
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        extra = self.b / archived.relative_to(self.a).with_name('extra')
+        extra.parent.mkdir(parents=True)
+        extra.write_text('local only')
+        publish = archive.publish
+        def fail_at_primary(path, source):
+            if path.suffix == '.jsonl':
+                raise OSError('interrupted restore')
+            publish(path, source)
+        with patch.object(archive, 'publish', side_effect=fail_at_primary):
+            with self.assertRaisesRegex(OSError, 'interrupted restore'):
                 self.command('restore', UID)
+        self.assertEqual(local.read_text(), '{"local": "b"}\n')
+        self.assertEqual(extra.read_text(), 'local only')
+        self.assertFalse(extra.with_name('output').exists())
+        self.assertFalse((self.b / '.claude/session-archive-backups').exists())
+
+    def test_restore_refuses_to_replace_current_session(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        with patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': UID}):
+            with self.assertRaisesRegex(native.ArchiveError, 'outside session'):
+                self.command('restore', UID)
+        self.assertEqual(local.read_text(), '{"local": "b"}\n')
+        self.assertEqual(self.backups(self.b), [])
+
+    def test_restore_refuses_session_open_in_running_process(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        registry = self.b / '.claude/sessions'
+        registry.mkdir()
+        finished = subprocess.Popen([sys.executable, '-c', 'pass'])
+        finished.wait()
+        # The pidDomain values Claude Code writes on each system.
+        domain = native.pid_domain() or ('linux:host' if os.name == 'nt' else 'linux')
+        stale = registry / f'{finished.pid}.json'
+        stale.write_text(json.dumps({'pid': finished.pid, 'sessionId': UID, 'pidDomain': domain}))
+        (registry / 'other.json').write_text(json.dumps({'pid': os.getpid(), 'sessionId': CHILD, 'pidDomain': domain}))
+        running = {'pid': os.getpid(), 'sessionId': UID, 'pidDomain': domain}
+        open_records = [registry / f'{os.getpid()}.json']
+        stat = Path('/proc/self/stat')
+        if stat.is_file():
+            running['procStart'] = stat.read_text().rsplit(')', 1)[1].split()[19]
+            reused = dict(running, procStart=running['procStart'] + '0')
+            (registry / 'reused.json').write_text(json.dumps(reused))
+            # A finished PID here can be a running process in another PID namespace.
+            elsewhere = {'pid': finished.pid, 'sessionId': UID, 'pidDomain': running['pidDomain'] + '-elsewhere'}
+            open_records.append(registry / 'elsewhere.json')
+            open_records[-1].write_text(json.dumps(elsewhere))
+        open_records[0].write_text(json.dumps(running))
+        with self.assertRaises(native.ArchiveError) as raised:
+            self.command('restore', UID)
+        self.assertEqual({name for name in os.listdir(registry) if str(registry / name) in str(raised.exception)},
+                         {path.name for path in open_records})
+        self.assertEqual(local.read_text(), '{"local": "b"}\n')
+        self.assertEqual(self.backups(self.b), [])
+        for path in open_records:
+            path.unlink()
+        self.command('restore', UID)
+        self.assertEqual(local.read_bytes(), transcript.read_bytes())
+
+    def test_partial_return_names_backup(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        tasks = self.b / '.claude/tasks' / UID / 'list.json'
+        tasks.parent.mkdir(parents=True)
+        tasks.write_text('[]')
+        replace = os.replace
+        def stick(source, target):
+            if Path(target) == tasks.parent:
+                raise PermissionError('in use')
+            replace(source, target)
+        def fail(path, source):
+            raise OSError('interrupted restore')
+        with patch.object(archive, 'publish', side_effect=fail), patch.object(archive.os, 'replace', side_effect=stick):
+            with self.assertRaisesRegex(native.ArchiveError, 'still in') as raised:
+                self.command('restore', UID)
+        backup, = self.backups(self.b)
+        self.assertIn(str(backup), str(raised.exception))
+        self.assertEqual((backup / 'tasks' / UID / 'list.json').read_text(), '[]')
+        self.assertEqual(local.read_text(), '{"local": "b"}\n')
+
+    def test_interrupted_replace_returns_local_copy(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        tasks = self.b / '.claude/tasks' / UID / 'list.json'
+        tasks.parent.mkdir(parents=True)
+        tasks.write_text('[]')
+        def interrupt(path, source):
+            raise KeyboardInterrupt
+        with patch.object(archive, 'publish', side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.command('restore', UID)
+        self.assertEqual(local.read_text(), '{"local": "b"}\n')
+        self.assertEqual(tasks.read_text(), '[]')
+        self.assertEqual(self.backups(self.b), [])
+        replace = os.replace
+        def stick(source, target):
+            if Path(target) == tasks.parent:
+                raise PermissionError('in use')
+            replace(source, target)
+        errors = io.StringIO()
+        with patch.object(archive, 'publish', side_effect=interrupt), patch.object(archive.os, 'replace', side_effect=stick):
+            with contextlib.redirect_stderr(errors), self.assertRaises(KeyboardInterrupt):
+                self.command('restore', UID)
+        backup, = self.backups(self.b)
+        self.assertIn(str(backup), errors.getvalue())
+        self.assertEqual((backup / 'tasks' / UID / 'list.json').read_text(), '[]')
+        self.assertEqual(local.read_text(), '{"local": "b"}\n')
+
+    def test_failed_replace_keeps_file_written_after_move(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        def write_then_fail(path, source):
+            local.write_text('{"written": "during restore"}\n')
+            raise OSError('interrupted restore')
+        with patch.object(archive, 'publish', side_effect=write_then_fail):
+            with self.assertRaisesRegex(native.ArchiveError, 'still in'):
+                self.command('restore', UID)
+        self.assertEqual(local.read_text(), '{"written": "during restore"}\n')
+        backup, = self.backups(self.b)
+        self.assertEqual((backup / local.relative_to(self.b / '.claude')).read_text(), '{"local": "b"}\n')
+
+    def test_restore_holds_profile_lock_while_fetching(self):
+        self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        git = archive.git
+        attempts = []
+        def fetch_under_lock(path, *args, **kwargs):
+            if args[0] == 'fetch':
+                try:
+                    with archive.profile_lock(self.b / '.claude'):
+                        attempts.append('acquired')
+                except native.ArchiveError:
+                    attempts.append('refused')
+            return git(path, *args, **kwargs)
+        with patch.object(archive, 'git', side_effect=fetch_under_lock):
+            self.command('restore', UID)
+        self.assertEqual(attempts, ['refused'])
+
+    def test_open_record_read_twice(self):
+        record = self.a / 'record.json'
+        record.write_text('{"sessionId": "' + UID + '"}')
+        loads = json.loads
+        calls = []
+        def partial_first(text):
+            calls.append(text)
+            if len(calls) == 1:
+                raise ValueError('partial record')
+            return loads(text)
+        with patch.object(native.json, 'loads', side_effect=partial_first), patch.object(native.time, 'sleep'):
+            self.assertEqual(native.read_record(record), {'sessionId': UID})
+        self.assertEqual(len(calls), 2)
+
+    def test_persistent_capture_error_is_not_retried(self):
+        root = self.a / '.claude/projects/-repo'
+        root.mkdir(parents=True)
+        (root / (UID + '.jsonl')).write_text(json.dumps({'sessionId': UID, 'type': 'assistant',
+                                                         'message': {'model': 'test-model'}}) + '\n')
+        with patch.object(archive, 'capture', wraps=archive.capture) as capture:
+            with self.assertRaises(native.ArchiveError) as raised:
+                self.command('save', UID)
+        self.assertIn('Supply --effort', str(raised.exception))
+        self.assertNotIn('changed during capture', str(raised.exception))
+        self.assertEqual(capture.call_count, 1)
+
+    def test_first_save_push_landed_without_receipt(self):
+        transcript = self.claude()
+        git = archive.git
+        def push_then_disconnect(path, *args, **kwargs):
+            result = git(path, *args, **kwargs)
+            if args[0] == 'push':
+                raise subprocess.CalledProcessError(128, ['git', 'push'])
+            return result
+        with patch.object(archive, 'git', side_effect=push_then_disconnect):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.command('save', UID)
+        landed = self.revision(f'refs/heads/sessions/claude/{UID}')
+        with transcript.open('a') as stream:
+            stream.write('{"turn": 1}\n')
+        self.command('save', UID)
+        self.assertEqual(self.revision(f'refs/heads/sessions/claude/{UID}^'), landed)
+
+    def test_failed_move_aside_returns_local_copy(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        tasks = self.b / '.claude/tasks' / UID / 'list.json'
+        tasks.parent.mkdir(parents=True)
+        tasks.write_text('[]')
+        replace = os.replace
+        def in_use(source, target):
+            if Path(source) == tasks.parent:
+                raise PermissionError('in use')
+            replace(source, target)
+        with patch.object(archive.os, 'replace', side_effect=in_use):
+            with self.assertRaisesRegex(PermissionError, 'in use'):
+                self.command('restore', UID)
+        self.assertEqual(local.read_text(), '{"local": "b"}\n')
+        self.assertEqual(tasks.read_text(), '[]')
+        self.assertEqual(self.backups(self.b), [])
+
+    def test_capture_check_error_counts_as_change(self):
+        self.claude()
+        discover = native.discover
+        calls = []
+        def vanish_during_first_check(*args):
+            calls.append(args)
+            if len(calls) == 2:
+                raise FileNotFoundError('removed during capture')
+            return discover(*args)
+        with patch.object(native, 'discover', side_effect=vanish_during_first_check):
+            self.command('save', UID)
+        self.assertIn(('claude', UID), archive.refs(str(self.remote)))
+
+    def test_restore_moves_side_folders_without_transcript(self):
+        self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        tasks = self.b / '.claude/tasks' / UID / 'local-only.json'
+        tasks.parent.mkdir(parents=True)
+        tasks.write_text('[]')
+        output = self.command('restore', UID)
+        backup, = self.backups(self.b)
+        self.assertIn(str(backup), output)
+        self.assertEqual((backup / 'tasks' / UID / 'local-only.json').read_text(), '[]')
+        self.assertFalse(tasks.exists())
+
+    def test_restore_refuses_link_in_side_folder(self):
+        self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        outside = self.b / 'outside'
+        outside.mkdir()
+        tasks = self.b / '.claude/tasks' / UID
+        tasks.mkdir(parents=True)
+        try:
+            (tasks / 'link').symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest('symlinks unavailable')
+        with self.assertRaisesRegex(native.ArchiveError, 'Refusing a link'):
+            self.command('restore', UID)
+        self.assertTrue((tasks / 'link').is_symlink())
+        self.assertEqual(self.backups(self.b), [])
+
+    def test_restore_ignores_folder_without_transcript_in_other_project(self):
+        transcript = self.claude()
+        stray = self.a / '.claude/projects/-other' / UID / 'tool-results/old'
+        stray.parent.mkdir(parents=True)
+        stray.write_text('left behind')
+        self.command('save', UID)
+        self.assertIn('Already saved', self.command('save', UID))
+        self.assertIn('Restored', self.command('restore', UID))
+        self.assertEqual(stray.read_text(), 'left behind')
+        self.assertEqual(self.backups(self.a), [])
+
+    def test_restore_reports_backup_before_receipt(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        output = io.StringIO()
+        with patch.object(archive, 'write_receipt', side_effect=OSError('disk full')):
+            with patch.object(sys, 'argv', ['session-archive', 'restore', UID]), contextlib.redirect_stdout(output):
+                with self.assertRaisesRegex(OSError, 'disk full'):
+                    archive.main()
+        backup, = self.backups(self.b)
+        self.assertIn(f'Moved the previous local copy to {backup}', output.getvalue())
+
+    def test_open_records_that_cannot_be_checked(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        registry = self.b / '.claude/sessions'
+        registry.mkdir()
+        finished = subprocess.Popen([sys.executable, '-c', 'pass'])
+        finished.wait()
+        (registry / f'{finished.pid}.json').write_text('{"sessionId": ')
+        torn = registry / f'{os.getpid()}.json'
+        torn.write_text('{"sessionId": ')
+        for name in ('0.json', f'{2**40}.json', 'not-a-pid.json'):
+            (registry / name).write_text('{"sessionId": ')
+        no_pid = registry / 'no-pid.json'
+        no_pid.write_text(json.dumps({'pid': 'unknown', 'sessionId': UID}))
+        zero = registry / 'zero.json'
+        zero.write_text(json.dumps({'pid': 0, 'sessionId': UID}))
+        huge = registry / 'huge.json'
+        huge.write_text(json.dumps({'pid': 2**40, 'sessionId': UID}))
+        with patch.object(native.time, 'sleep'):
+            with self.assertRaises(native.ArchiveError) as raised:
+                self.command('restore', UID)
+        self.assertEqual({name for name in os.listdir(registry) if str(registry / name) in str(raised.exception)},
+                         {torn.name, no_pid.name, zero.name, huge.name})
+        self.assertEqual(self.backups(self.b), [])
+
+    def test_interrupt_after_move_returns_entry(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        replace = os.replace
+        def interrupt_after_move(source, target):
+            replace(source, target)
+            if Path(source) == local:
+                raise KeyboardInterrupt
+        errors = io.StringIO()
+        with patch.object(archive.os, 'replace', side_effect=interrupt_after_move):
+            with contextlib.redirect_stderr(errors), self.assertRaises(KeyboardInterrupt):
+                self.command('restore', UID)
+        self.assertEqual(local.read_text(), '{"local": "b"}\n')
+        self.assertEqual(errors.getvalue(), '')
+        self.assertEqual(self.backups(self.b), [])
+
+    def test_restore_replaces_project_folder_without_transcript(self):
+        transcript = self.claude()
+        archived = transcript.with_suffix('') / 'tool-results/output'
+        archived.parent.mkdir(parents=True)
+        archived.write_text('archived')
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / archived.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('local')
+        local.with_name('local-only').write_text('local only')
+        self.command('restore', UID)
+        self.assertEqual(local.read_text(), 'archived')
+        self.assertFalse(local.with_name('local-only').exists())
+        backup, = self.backups(self.b)
+        folder = backup / local.parent.relative_to(self.b / '.claude')
+        self.assertEqual((folder / 'output').read_text(), 'local')
+        self.assertEqual((folder / 'local-only').read_text(), 'local only')
+
+    def test_restore_checks_settings_before_moving(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        with patch.object(native, 'resume_args', side_effect=native.ArchiveError('Invalid model in session settings.')):
+            with self.assertRaisesRegex(native.ArchiveError, 'Invalid model'):
+                self.command('restore', UID)
+        self.assertEqual(local.read_text(), '{"local": "b"}\n')
+        self.assertFalse((self.b / '.claude/session-archive-backups').exists())
+
+    def test_restore_refuses_redirected_backup_folder(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        self.at(self.b)
+        local = self.b / transcript.relative_to(self.a)
+        local.parent.mkdir(parents=True)
+        local.write_text('{"local": "b"}\n')
+        elsewhere = self.b / 'elsewhere'
+        elsewhere.mkdir()
+        try:
+            (self.b / '.claude/session-archive-backups').symlink_to(elsewhere, target_is_directory=True)
+        except OSError:
+            self.skipTest('symlinks unavailable')
+        with self.assertRaisesRegex(native.ArchiveError, 'redirected'):
+            self.command('restore', UID)
+        self.assertEqual(local.read_text(), '{"local": "b"}\n')
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_save_after_push_landed_without_receipt(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        git = archive.git
+        def push_then_disconnect(path, *args, **kwargs):
+            result = git(path, *args, **kwargs)
+            if args[0] == 'push':
+                raise subprocess.CalledProcessError(128, ['git', 'push'])
+            return result
+        with transcript.open('a') as stream:
+            stream.write('{"turn": 1}\n')
+        with patch.object(archive, 'git', side_effect=push_then_disconnect):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.command('save', UID)
+        landed = self.revision(f'refs/heads/sessions/claude/{UID}')
+        with transcript.open('a') as stream:
+            stream.write('{"turn": 2}\n')
+        self.command('save', UID)
+        self.assertEqual(self.revision(f'refs/heads/sessions/claude/{UID}^'), landed)
+
+    def test_save_after_push_failed(self):
+        transcript = self.claude()
+        self.command('save', UID)
+        first = self.revision(f'refs/heads/sessions/claude/{UID}')
+        git = archive.git
+        def refuse_push(path, *args, **kwargs):
+            if args[0] == 'push':
+                raise subprocess.CalledProcessError(128, ['git', 'push'])
+            return git(path, *args, **kwargs)
+        with transcript.open('a') as stream:
+            stream.write('{"turn": 1}\n')
+        with patch.object(archive, 'git', side_effect=refuse_push):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.command('save', UID)
+        self.assertEqual(self.revision(f'refs/heads/sessions/claude/{UID}'), first)
+        with transcript.open('a') as stream:
+            stream.write('{"turn": 2}\n')
+        self.command('save', UID)
+        self.assertEqual(self.revision(f'refs/heads/sessions/claude/{UID}^'), first)
 
     def test_codex_children_and_goal(self):
         root = self.a / '.codex'
@@ -147,6 +637,16 @@ class SessionArchiveTest(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(target / 'goals_1.sqlite')) as db, db:
             self.assertEqual(db.execute('select * from thread_goals').fetchall(), [(UID, 33)])
         self.assertEqual(len(list(target.rglob('rollout-*.jsonl'))), 2)
+        restored, = target.rglob(f'rollout-*-{UID}.jsonl')
+        with restored.open('a') as stream:
+            stream.write(json.dumps({'type': 'turn_context', 'payload': {'model': 'test-model', 'effort': 'high'}}) + '\n')
+        with self.assertRaisesRegex(native.ArchiveError, 'differs'):
+            self.command('restore', UID)
+        self.assertFalse((target / 'session-archive-backups').exists())
+        self.command('save', UID)
+        self.at(self.a)
+        with self.assertRaisesRegex(native.ArchiveError, 'restore it into a fresh profile'):
+            self.command('save', UID)
 
     def test_agy_live_wal_and_model_override(self):
         root = self.a / '.gemini/antigravity-cli'
@@ -171,6 +671,11 @@ class SessionArchiveTest(unittest.TestCase):
         self.command('restore', UID)
         with contextlib.closing(sqlite3.connect(self.b / data.relative_to(self.a))) as dest, dest:
             self.assertEqual(dest.execute('select marker from steps').fetchone(), ('saved from WAL',))
+        with (self.b / transcript.relative_to(self.a)).open('a') as stream:
+            stream.write('{"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high"}\n')
+        with self.assertRaisesRegex(native.ArchiveError, 'differs'):
+            self.command('restore', UID)
+        self.assertFalse((self.b / root.relative_to(self.a) / 'session-archive-backups').exists())
 
     def test_refuse_ambiguous_id_and_moving_files(self):
         primary = self.claude()
@@ -182,8 +687,11 @@ class SessionArchiveTest(unittest.TestCase):
                     writer.write('{}\n')
                 return pieces
             copy.side_effect = racing
-            with self.assertRaisesRegex(native.ArchiveError, 'changed during capture'):
-                self.command('save', UID)
+            with patch.object(archive.time, 'sleep') as sleep:
+                with self.assertRaisesRegex(native.ArchiveError, 'changed during capture'):
+                    self.command('save', UID)
+            self.assertEqual(copy.call_count, 1 + len(archive.CAPTURE_WAITS))
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], list(archive.CAPTURE_WAITS))
         self.assertFalse(archive.refs(str(self.remote)))
         other = self.a / '.gemini/antigravity-cli/conversations' / (UID + '.db')
         other.parent.mkdir(parents=True)
@@ -227,7 +735,7 @@ class SessionArchiveTest(unittest.TestCase):
         self.assertEqual(keep.read_text(), 'keep')
         self.command('restore', UID)
         keep.with_name('unarchived').write_text('local work')
-        with self.assertRaisesRegex(native.ArchiveError, 'additional'):
+        with self.assertRaisesRegex(native.ArchiveError, 'changed .* after revision'):
             self.command('restore', UID)
 
     def test_remote_redirect_and_manifest_size(self):
@@ -288,6 +796,50 @@ class SessionArchiveTest(unittest.TestCase):
         self.assertNotIn('history_base', rows[0]['payload'])
         self.assertEqual([r['payload'].get('model') for r in rows], [None, 'old', 'new'])
         self.assertNotIn(b'unrelated later turn', restored.read_bytes())
+
+    def test_save_retries_capture_while_session_writes(self):
+        root = self.a / '.codex/sessions/2026/12/01'
+        root.mkdir(parents=True)
+        def record(ordinal, kind, **payload):
+            return (json.dumps({'ordinal': ordinal, 'type': kind, 'payload': payload}) + '\n').encode()
+        def history(uid):
+            return root / f'rollout-2026-12-01T12-34-56-{uid}.jsonl'
+        prefix = record(0, 'session_meta', id=CHILD) + record(1, 'turn_context', model='old', effort='high')
+        history(CHILD).write_bytes(prefix)
+        base = dict(thread_id=CHILD, end_byte_offset=len(prefix), end_ordinal_exclusive=2)
+        history(UID).write_bytes(record(2, 'session_meta', id=UID, history_base=base)
+                                 + record(3, 'turn_context', model='new', effort='high'))
+        encode_file = archive.encode_file
+        writes = []
+        def write_during_first_capture(repo, stream, objects):
+            pieces = encode_file(repo, stream, objects)
+            if not writes:
+                with history(UID).open('ab') as writer:
+                    writer.write(record(4, 'response_item', text='written during capture'))
+                writes.append(True)
+            return pieces
+        with patch.object(archive, 'encode_file', side_effect=write_during_first_capture):
+            self.command('save', UID)
+        self.at(self.b)
+        self.command('restore', UID)
+        self.assertIn(b'written during capture', (self.b / history(UID).relative_to(self.a)).read_bytes())
+
+    def test_save_retries_capture_error_while_session_writes(self):
+        transcript = self.claude()
+        native_settings = native.native_settings
+        def fail_during_write(tool, uid, primary, home):
+            if not writes:
+                writes.append(True)
+                with transcript.open('a') as writer:
+                    writer.write('{"turn": "written during capture"}\n')
+                raise native.ArchiveError('Incomplete or invalid JSON record')
+            return native_settings(tool, uid, primary, home)
+        writes = []
+        with patch.object(native, 'native_settings', side_effect=fail_during_write):
+            self.command('save', UID)
+        self.at(self.b)
+        self.command('restore', UID)
+        self.assertIn(b'written during capture', (self.b / transcript.relative_to(self.a)).read_bytes())
 
     def test_homes_env_overrides_and_empty_fallback(self):
         custom_claude = self.base / 'custom-claude'

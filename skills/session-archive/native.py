@@ -6,6 +6,8 @@ import re
 import sqlite3
 import stat
 import subprocess
+import sys
+import time
 import tomllib
 import uuid
 from pathlib import Path, PurePosixPath
@@ -156,6 +158,122 @@ def locate(uid):
     return found[0]
 
 
+CLAUDE_SIDE_FOLDERS = ('file-history', 'tasks')
+
+
+def claude_side_folders(home, uid):
+    return [home / folder / uid for folder in CLAUDE_SIDE_FOLDERS]
+
+
+def claude_files(home, uid, project):
+    # The local files that restore replaces with the archived session in project: every transcript
+    # of the session, each transcript's folder, the session folder in project and the side folders.
+    # Unlike discover(), this accepts any number of transcripts, including none.
+    if len(safe_relative(f'projects/{project}/{uid}')) != 3:
+        raise ArchiveError("Invalid archive member path.")
+    transcripts = root_files('claude', home, uid)
+    candidates = {*transcripts, *(path.with_suffix('') for path in transcripts),
+                  home / 'projects' / project / uid, *claude_side_folders(home, uid)}
+    entries = sorted(path for path in candidates if os.path.lexists(path))
+    files = {}
+    for entry in entries:
+        add_tree(files, home, entry)
+    return entries, files
+
+
+def claude_open_records(home, uid):
+    # Claude Code records each running session in sessions/<pid>.json. A record can outlive its
+    # process, so a record counts only while its process may still run. A process in another PID
+    # namespace cannot be checked from here, so its record counts.
+    folder = home / 'sessions'
+    domain = pid_domain()
+    found = []
+    for path in sorted(folder.glob('*.json')) if folder.is_dir() else []:
+        entry = read_record(path)
+        if entry is UNREADABLE:
+            # The record names its process in the file name. Count it while that process runs.
+            pid = int(path.stem) if path.stem.isascii() and path.stem.isdigit() else 0
+            if 0 < pid < 2**31 and process_running(pid, None):
+                found.append(path)
+            continue
+        if entry is None or entry.get('sessionId') != uid:
+            continue
+        pid, started = entry.get('pid'), entry.get('procStart')
+        # Claude Code writes PIDs that fit in 31 bits; any other value cannot name a process here.
+        if (type(pid) is not int or not 0 < pid < 2**31 or domain is not None and entry.get('pidDomain') not in (None, domain)
+                or process_running(pid, started if isinstance(started, str) else None)):
+            found.append(path)
+    return found
+
+
+UNREADABLE = object()
+
+
+def read_record(path):
+    # Claude Code rewrites a record in place on each status change, so a read can see a partial file.
+    for attempt in range(2):
+        try:
+            entry = json.loads(path.read_text(encoding='utf-8'))
+            return entry if isinstance(entry, dict) else None
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, RecursionError):
+            if attempt:
+                return UNREADABLE
+            time.sleep(0.025)
+
+
+def pid_domain():
+    # On Linux and WSL, Claude Code writes pidDomain as linux:<machine-id>:<PID namespace>, with an
+    # empty field for a value it cannot read. Its pidDomain on other systems does not identify the
+    # PID namespace, so there is nothing to compare.
+    if not sys.platform.startswith('linux'):
+        return None
+    try:
+        machine = Path('/etc/machine-id').read_text().strip()
+    except OSError:
+        machine = ''
+    try:
+        namespace = os.readlink('/proc/self/ns/pid')
+    except OSError:
+        namespace = ''
+    return f'linux:{machine}:{namespace}'
+
+
+def process_running(pid, started):
+    if os.name == 'nt':
+        # os.kill(pid, 0) sends CTRL_C_EVENT on Windows, so query the process instead.
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED: the process exists.
+        try:
+            code = wintypes.DWORD()
+            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    if Path('/proc/self/stat').is_file():
+        try:
+            fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+        except (OSError, IndexError):
+            return False
+        # Field 22 of /proc/<pid>/stat is the start time. A different value means a reused PID.
+        return started is None or (len(fields) > 19 and fields[19] == started)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def file_stamp(path):
     info = path.stat()
     if not stat.S_ISREG(info.st_mode):
@@ -240,7 +358,7 @@ def discover(tool, home, uid):
                 raise ArchiveError(f"Rollout identity differs from its filename: {member}")
         add_tree(files, home, path)
         if tool == 'claude':
-            for folder in (path.with_suffix(''), home / 'file-history' / member, home / 'tasks' / member):
+            for folder in (path.with_suffix(''), *claude_side_folders(home, member)):
                 add_tree(files, home, folder)
         elif tool == 'agy':
             for part in (home / 'brain' / member, home / 'annotations' / (member + '.pbtxt')):
@@ -261,7 +379,7 @@ def is_allowed(tool, name, members, project):
         if parts[0] == 'projects' and len(parts) >= 3 and parts[1] == project:
             return ((len(parts) == 3 and parts[2].endswith('.jsonl') and parts[2][:-6] in members)
                     or (len(parts) >= 4 and parts[2] in members))
-        return len(parts) >= 3 and parts[0] in ('tasks', 'file-history') and parts[1] in members
+        return len(parts) >= 3 and parts[0] in CLAUDE_SIDE_FOLDERS and parts[1] in members
     if tool == 'agy':
         if len(parts) == 2:
             suffix = {'annotations': '.pbtxt', 'conversations': '.db'}.get(parts[0])
