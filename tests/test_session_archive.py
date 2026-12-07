@@ -25,6 +25,8 @@ loader = SourceFileLoader('session_archive', str(SKILL / 'session-archive'))
 spec = spec_from_loader(loader.name, loader)
 archive = module_from_spec(spec)
 loader.exec_module(archive)
+ORIGINAL_GIT = archive.git
+RESTORE_MODE, SAVE_MODE = archive.COPY_MODES['restore'], archive.COPY_MODES['save']
 native = archive.native
 
 UID = '11111111-2222-4333-8444-555555555555'
@@ -99,7 +101,7 @@ class SessionArchiveTest(unittest.TestCase):
             path.write_bytes(data)
 
     def receipt_text(self, home):
-        receipt, = (home / '.local/state/session-archive').rglob(UID)
+        receipt, = (path for path in (home / '.local/state/session-archive').rglob(UID) if 'save-copies' not in path.parts)
         return receipt.read_text()
 
     def backups(self, home):
@@ -753,6 +755,375 @@ class SessionArchiveTest(unittest.TestCase):
     def copy_id(self, output):
         return re.search(r'as a new session ([0-9a-f-]{36})', output)[1]
 
+    def diverged_codex(self):
+        # This machine (B) changed the session after restoring it, and A saved a later revision.
+        folder, _ = self.codex_family()
+        self.command('save', UID)
+        self.at(self.b)
+        self.init_codex(self.b)
+        self.command('restore', UID)
+        local, = (self.b / '.codex').rglob(f'rollout-*{UID}.jsonl')
+        with local.open('a') as stream:
+            stream.write(json.dumps({'type': 'response_item', 'payload': {'text': 'work on b'}}) + '\n')
+        self.at(self.a)
+        remote, = folder.glob(f'rollout-*{UID}.jsonl')
+        with remote.open('a') as stream:
+            stream.write(json.dumps({'type': 'response_item', 'payload': {'text': 'work on a'}}) + '\n')
+        self.command('save', UID)
+        self.at(self.b)
+        return local
+
+    def test_save_as_copy_keeps_this_machines_work_after_divergence(self):
+        local = self.diverged_codex()
+        with self.assertRaisesRegex(native.ArchiveError, f'run save {UID} --as-copy'):
+            self.command('save', UID)
+        refs = archive.refs(str(self.remote))
+        before = {path: path.read_bytes() for path in (self.b / '.codex').rglob('*') if path.is_file()
+                  and 'sqlite' not in path.name}
+        receipt = self.receipt_text(self.b)
+        # save --as-copy usually runs inside the session that it copies.
+        os.environ['CODEX_THREAD_ID'] = UID
+        output = self.command('save', UID, '--as-copy')
+        new_id = self.copy_id(output)
+        self.assertIn(f"Copied this machine's version of codex {UID} as a new session {new_id}.", output)
+        self.assertIn(f'Saved codex {new_id} at ', output)
+        self.assertIn(f"Later work in {UID} is not in the copy. Stop work in {UID}. Continue this machine's work in "
+                      f"{new_id} with the command below.", output)
+        self.assertIn('This history ends with the command that made this copy. That command finished. Do not run it '
+                      'again.', output.splitlines()[-1])
+        self.assertIn(f'This session is a copy of Codex session {UID}.', output.splitlines()[-1])
+        # The output ends with the copy's resume command.
+        last = output.splitlines()[-1]
+        self.assertTrue(last.startswith(("codex 'resume'", "& 'codex' 'resume'")), last)
+        self.assertIn(new_id, last)
+        self.assertLess(output.index('Saved codex'), output.index(f'Later work in {UID}'))
+        self.assertEqual(output.count('Start the copy the first time'), 1)
+        self.assertIn('looks like the original. Tell the two apart by their IDs.', output)
+        self.assertLess(output.index('Saved codex'), output.index('Start the copy the first time'))
+        # The original's archive entry, receipt and local files do not change.
+        after = archive.refs(str(self.remote))
+        self.assertEqual(after[('codex', UID)], refs[('codex', UID)])
+        self.assertEqual(self.receipt_text(self.b), receipt)
+        for path, data in before.items():
+            self.assertEqual(path.read_bytes(), data)
+        self.assertIn(('codex', new_id), after)
+        manifest = self.archived_manifest(new_id)
+        self.assertEqual(manifest['copied_from'], sorted([UID, CHILD]))
+        copy, = (self.b / '.codex').rglob(f'rollout-*{new_id}.jsonl')
+        self.assertIn('work on b', copy.read_text())
+        self.assertNotIn('work on a', copy.read_text())
+        self.assertNotIn(UID + '"', copy.read_text().split('\n')[0])
+        self.assertIn('Already saved', self.command('save', new_id))
+        with local.open('a') as stream:
+            stream.write(json.dumps({'type': 'response_item', 'payload': {'text': 'more on b'}}) + '\n')
+        # Later, the refusal names the copy and says that later work in the original is not in it.
+        with self.assertRaisesRegex(native.ArchiveError, f'This machine already copied its version of {UID} with save '
+                                    f'--as-copy to {new_id}. Work in {UID} after the last copy, {new_id}, is not in '
+                                    f'any copy. If this machine has such work, tell Sean, then run save {UID} '
+                                    '--as-copy'):
+            self.command('save', UID)
+
+    def test_save_as_copy_without_divergence_and_with_settings(self):
+        self.codex_family()
+        output = self.command('save', UID, '--as-copy', '--model', 'other-model', '--effort', 'low')
+        new_id = self.copy_id(output)
+        manifest = self.archived_manifest(new_id)
+        self.assertEqual((manifest['model'], manifest['effort']), ('other-model', 'low'))
+        self.assertNotIn(('codex', UID), archive.refs(str(self.remote)))
+
+    def test_save_as_copy_refuses_other_clis(self):
+        self.claude()
+        with self.assertRaisesRegex(native.ArchiveError, '--as-copy supports only Codex sessions'):
+            self.command('save', UID, '--as-copy')
+        self.assertEqual(archive.refs(str(self.remote)), {})
+
+    def test_save_as_copy_of_sub_agent_names_save_of_its_main_session(self):
+        self.codex_family()
+        with self.assertRaisesRegex(native.ArchiveError, f'{CHILD} is a sub-agent of the Codex session {UID}.*'
+                                    f'If {UID} is on this machine, run save {UID} --as-copy') as raised:
+            self.command('save', CHILD, '--as-copy')
+        self.assertNotIn('restore', str(raised.exception).lower())
+        self.assertEqual(archive.refs(str(self.remote)), {})
+
+    def test_save_as_copy_inside_a_copy_refuses_the_original(self):
+        self.codex_family()
+        self.command('save', UID)
+        new_id = self.copy_id(self.command('restore', UID, '--as-copy'))
+        os.environ['CODEX_THREAD_ID'] = new_id
+        with self.assertRaisesRegex(native.ArchiveError, f'comes from a copy of a session that includes {UID}'):
+            self.command('save', UID, '--as-copy')
+
+    def failing_push(self, error):
+        def git(repo, *args, **kwargs):
+            if args[:1] == ('push',):
+                raise error
+            return ORIGINAL_GIT(repo, *args, **kwargs)
+        return patch.object(archive, 'git', side_effect=git)
+
+    def command_output(self, *argv):
+        # Like command, but also returns what the failed command printed before it raised.
+        output = io.StringIO()
+        with patch.object(sys, 'argv', ['session-archive', *argv]), contextlib.redirect_stdout(output):
+            try:
+                archive.main()
+            except native.ArchiveError as exc:
+                return output.getvalue(), exc
+        self.fail('the command did not fail')
+
+    def test_save_as_copy_reports_installed_copy_when_its_save_fails(self):
+        self.codex_family()
+        receipts = archive.write_receipt
+        def fail_after_push(path, revisions):
+            # The copy's second receipt write comes after its push.
+            if path.name != UID and len(revisions) == 1 and path.exists():
+                raise OSError('disk full')
+            return receipts(path, revisions)
+        with patch.object(archive, 'write_receipt', side_effect=fail_after_push):
+            output, error = self.command_output('save', UID, '--as-copy')
+        self.assertRegex(str(error), 'could not record this revision on this machine: disk full. The copy .* is '
+                         'installed. Run save .* before you continue.')
+        new_id = re.search(r'Run save ([0-9a-f-]{36})', str(error))[1]
+        # The advice still comes, and the copy's first message names the original.
+        self.assertIn('Start the copy the first time', output)
+        self.assertIn(new_id, output.splitlines()[-1])
+        self.assertIn(f'This session is a copy of Codex session {UID}.', output.splitlines()[-1])
+        self.assertTrue(list((self.a / '.codex').rglob(f'rollout-*{new_id}.jsonl')))
+        self.assertIn('Already saved', self.command('save', new_id))
+        with self.failing_push(native.ArchiveError('push rejected')):
+            output, error = self.command_output('save', UID, '--as-copy')
+        self.assertRegex(str(error), 'push rejected. The copy .* is installed. Run save')
+        unsaved = re.search(r'Run save ([0-9a-f-]{36})', str(error))[1]
+        # A retry does not make another copy while the last one has no archive entry.
+        with self.assertRaisesRegex(native.ArchiveError, f'This machine already copied its version of {UID} with save '
+                                    f'--as-copy to {unsaved}, which has no archive entry. Run save {unsaved} before you '
+                                    'make another copy.'):
+            self.command('save', UID, '--as-copy')
+        self.command('save', unsaved)
+        # git can fail a push with CalledProcessError, not only with ArchiveError.
+        with self.failing_push(subprocess.CalledProcessError(1, ['git', 'push'])):
+            with self.assertRaisesRegex(native.ArchiveError, 'The copy .* is installed. Run save'):
+                self.command('save', UID, '--as-copy')
+
+    def test_interrupted_save_of_copy_says_the_copy_is_installed(self):
+        self.codex_family()
+        output = io.StringIO()
+        with self.failing_push(KeyboardInterrupt()), self.assertRaises(KeyboardInterrupt), \
+                patch.object(sys, 'argv', ['session-archive', 'save', UID, '--as-copy']), \
+                contextlib.redirect_stdout(output):
+            archive.main()
+        # The note comes last, after the advice.
+        self.assertRegex(output.getvalue().splitlines()[-1], 'The copy [0-9a-f-]{36} is installed. Run save')
+
+    def test_save_as_copy_refusals_never_say_restore(self):
+        cases = (({'id': UID, 'session_id': UID, 'forked_from_id': OTHER, 'attached_thread': True}, (),
+                  'is a side chat'),
+                 ({'id': UID, 'session_id': UID}, [{'type': 'response_item', 'payload': {
+                     'type': 'function_call', 'name': 'send_input', 'namespace': 'multi_agent_v1',
+                     'arguments': '{}'}}], 'The session .* has sub-agents or tool calls'))
+        for header, records, message in cases:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(native.ArchiveError, message) as raised:
+                    self.copy_one(header, records, mode=SAVE_MODE)
+                self.assertNotIn('estore', str(raised.exception))
+                self.assertNotIn('fresh profile', str(raised.exception))
+                self.assertNotIn('archive', str(raised.exception))
+                self.assertIn("Without --as-copy, only plain save can save this machine's version", str(raised.exception))
+                self.assertEqual(str(raised.exception), str(raised.exception).rstrip())
+
+    def test_removed_unsaved_copy_does_not_block_another(self):
+        self.codex_family()
+        with self.failing_push(native.ArchiveError('push rejected')):
+            _, error = self.command_output('save', UID, '--as-copy')
+        unsaved = re.search(r'Run save ([0-9a-f-]{36})', str(error))[1]
+        for path in list((self.a / '.codex').rglob(f'rollout-*{unsaved}.jsonl')):
+            path.unlink()
+        self.assertIn(('codex', self.copy_id(self.command('save', UID, '--as-copy'))), archive.refs(str(self.remote)))
+
+    def test_failed_record_write_still_reports_the_installed_copy(self):
+        self.codex_family()
+        with patch.object(archive, 'record_save_copy', side_effect=OSError('disk full')):
+            output, error = self.command_output('save', UID, '--as-copy', '--model', 'other-model')
+        self.assertRegex(str(error), 'disk full. The copy [0-9a-f-]{36} is installed. Run save [0-9a-f-]{36} --model '
+                         'other-model before you continue.')
+        self.assertIn('Start the copy the first time', output)
+        self.assertTrue(output.splitlines()[-1].startswith(("codex 'resume'", "& 'codex' 'resume'")))
+
+    def test_hint_points_to_an_unsaved_copy(self):
+        self.diverged_codex()
+        with self.failing_push(native.ArchiveError('push rejected')):
+            _, error = self.command_output('save', UID, '--as-copy')
+        unsaved = re.search(r'Run save ([0-9a-f-]{36})', str(error))[1]
+        with self.assertRaisesRegex(native.ArchiveError, f'already copied its version of {UID} with save --as-copy to '
+                                    f'{unsaved}, which has no archive entry. Run save {unsaved} before') as raised:
+            self.command('save', UID)
+        self.assertNotIn('tell Sean', str(raised.exception))
+
+    def test_retry_refusal_names_every_unsaved_copy(self):
+        self.codex_family()
+        unsaved = []
+        for _ in range(2):
+            with self.failing_push(native.ArchiveError('push rejected')):
+                _, error = self.command_output('save', UID, '--as-copy')
+            unsaved.append(re.search(r'Run save ([0-9a-f-]{36})', str(error))[1])
+            # Hide the first copy from the record, so that the second run can make another one.
+            archive.save_copy_record(UID).write_text('')
+        archive.save_copy_record(UID).write_text('\n'.join(unsaved))
+        with self.assertRaisesRegex(native.ArchiveError, f'to {unsaved[0]}, {unsaved[1]}, which have no archive '
+                                    f'entry. Run save {unsaved[0]} and save {unsaved[1]} before'):
+            self.command('save', UID, '--as-copy')
+
+    def test_damaged_record_line_keeps_the_other_lines(self):
+        self.codex_family()
+        with self.failing_push(native.ArchiveError('push rejected')):
+            _, error = self.command_output('save', UID, '--as-copy')
+        unsaved = re.search(r'Run save ([0-9a-f-]{36})', str(error))[1]
+        record = archive.save_copy_record(UID)
+        record.write_bytes(b'*\n\xc3\xa9garbage\n' + record.read_bytes())
+        with self.assertRaisesRegex(native.ArchiveError, f'Run save {unsaved} before'):
+            self.command('save', UID, '--as-copy')
+        record.write_bytes(b'*\n')
+        self.assertIn('Saved codex', self.command('save', UID, '--as-copy'))
+        self.assertEqual(len(archive.listed_save_copies(UID)), 1)
+
+    def test_hint_names_every_saved_copy(self):
+        local = self.diverged_codex()
+        first = self.copy_id(self.command('save', UID, '--as-copy'))
+        with local.open('a') as stream:
+            stream.write(json.dumps({'type': 'response_item', 'payload': {'text': 'later'}}) + '\n')
+        second = self.copy_id(self.command('save', UID, '--as-copy'))
+        with self.assertRaisesRegex(native.ArchiveError, f'with save --as-copy to {first}, {second}. Work in {UID} '
+                                    f'after the last copy, {second}, is not in any copy.'):
+            self.command('save', UID)
+
+    def test_save_as_copy_refuses_antigravity(self):
+        root = self.a / '.gemini/antigravity-cli'
+        (root / 'conversations').mkdir(parents=True)
+        with contextlib.closing(sqlite3.connect(root / f'conversations/{UID}.db')) as db, db:
+            db.execute('create table steps(marker text)')
+        with self.assertRaisesRegex(native.ArchiveError, '--as-copy supports only Codex sessions'):
+            self.command('save', UID, '--as-copy')
+
+    def test_restore_copy_does_not_count_as_this_machines_copy(self):
+        # restore --as-copy holds the archived revision, so it neither blocks save --as-copy nor appears in the hint.
+        local = self.diverged_codex()
+        restored = self.copy_id(self.command('restore', UID, '--as-copy'))
+        with self.assertRaises(native.ArchiveError) as raised:
+            self.command('save', UID)
+        self.assertNotIn(restored, str(raised.exception))
+        self.assertIn(f'tell Sean, then run save {UID} --as-copy', str(raised.exception))
+        new_id = self.copy_id(self.command('save', UID, '--as-copy'))
+        copy, = (self.b / '.codex').rglob(f'rollout-*{new_id}.jsonl')
+        self.assertIn('work on b', copy.read_text())
+        self.assertTrue(local.exists())
+
+    def test_first_message_mentions_the_command_only_when_run_inside_the_session(self):
+        self.codex_family()
+        sentence = 'This history ends with the command that made this copy.'
+        # A sub-agent's call ends the sub-agent's history, not the main copy's.
+        for current, expected in ((None, False), (CHILD, False), (UID, True)):
+            with self.subTest(current=current):
+                os.environ.pop('CODEX_THREAD_ID', None)
+                if current:
+                    os.environ['CODEX_THREAD_ID'] = current
+                self.assertEqual(sentence in self.command('save', UID, '--as-copy').splitlines()[-1], expected)
+
+    def test_save_as_copy_settings_reach_the_resume_command(self):
+        self.codex_family()
+        output = self.command('save', UID, '--as-copy', '--model', 'other-model', '--effort', 'low')
+        self.assertIn('other-model', output.splitlines()[-1])
+
+    def test_save_mode_refusals_with_mode_text(self):
+        child = self.base / 'child-rollout'
+        child.write_text(json.dumps({'type': 'session_meta', 'payload': {
+            'id': CHILD, 'session_id': UID, 'parent_thread_id': OTHER, 'multi_agent_version': 'v2'}}) + '\n')
+        root = self.base / 'root-rollout'
+        root.write_text(json.dumps({'type': 'session_meta', 'payload': {'id': UID, 'session_id': UID}}) + '\n')
+        manifest = {'id': UID, 'members': [UID, CHILD], 'rows': {}, 'files': {}}
+        staged = {f'sessions/2026/12/01/rollout-2026-12-01T12-34-56-{UID}.jsonl': root,
+                  f'sessions/2026/12/01/rollout-2026-12-01T12-34-56-{CHILD}.jsonl': child}
+        header = json.dumps({'type': 'session_meta', 'payload': {'id': UID, 'session_id': UID,
+                                                                 'context_window': {'window_id': CHILD_WINDOW}}})
+        escaped = '{"type":"event_msg","payload":{"window":"\\u0039' + CHILD_WINDOW[1:] + '"}}'
+        cases = {
+            'outside': (lambda: archive.codex_copy(manifest, staged, Path(tempfile.mkdtemp(dir=self.base)), SAVE_MODE),
+                        f'session {UID} has the sub-agent {CHILD}, whose header names a parent that is not part of'),
+            'old ids': (lambda: self.copy_one(staged=(header + '\n' + escaped + '\n').encode(), mode=SAVE_MODE),
+                        'cannot copy the rollout .*form that --as-copy cannot replace. Without --as-copy, only plain save can save '
+                        "this machine's version"),
+            'header': (lambda: self.copy_one({'id': CHILD, 'session_id': CHILD}, mode=SAVE_MODE),
+                       'cannot copy the rollout .*Its header has the ID'),
+        }
+        for name, (call, message) in cases.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(native.ArchiveError, message) as raised:
+                    call()
+                text = str(raised.exception)
+                self.assertNotIn('estore', text)
+                self.assertNotIn('fresh profile', text)
+                self.assertNotIn('archive', text)
+                self.assertEqual(text, text.rstrip())
+
+    def test_save_as_copy_that_fails_to_install_pushes_nothing(self):
+        folder, _ = self.codex_family()
+        self.command('save', UID)
+        refs = archive.refs(str(self.remote))
+        receipt = self.receipt_text(self.a)
+        before = sorted(path.name for path in folder.iterdir())
+        with patch.object(archive, 'publish', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                self.command('save', UID, '--as-copy')
+        self.assertEqual(archive.refs(str(self.remote)), refs)
+        self.assertEqual(self.receipt_text(self.a), receipt)
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), before)
+        self.assertEqual(list(archive.copy_markers('codex').glob('*.copy-of')), [])
+        with patch.object(archive, 'write_copy_markers', side_effect=OSError('read-only')):
+            with self.assertRaisesRegex(native.ArchiveError, 'Save could not record on this machine .*Save did not '
+                                        'install anything') as raised:
+                self.command('save', UID, '--as-copy')
+        self.assertNotIn('Restore', str(raised.exception))
+        self.assertEqual(archive.refs(str(self.remote)), refs)
+
+    def test_save_as_copy_install_conflict_does_not_say_restore(self):
+        self.codex_family()
+        with patch.object(native, 'install_rows', side_effect=native.LocalConflict('Conflicting local row.')):
+            with self.assertRaisesRegex(native.ArchiveError, 'Conflicting local row. The copy.s new IDs conflict with '
+                                        f'this profile. Run save {UID} --as-copy again.') as raised:
+                self.command('save', UID, '--as-copy')
+        self.assertNotIn('Restore', str(raised.exception))
+
+    def test_save_as_copy_of_a_copy_keeps_its_originals(self):
+        new_id, _ = self.saved_copy()
+        second = self.copy_id(self.command('save', new_id, '--as-copy'))
+        manifest = self.archived_manifest(second)
+        self.assertTrue({UID, CHILD, new_id} <= set(manifest['copied_from']))
+        self.assertTrue({UID, CHILD, new_id} <= set(archive.copy_marker('codex', second).read_text().split()[1:]))
+
+    @unittest.skipUnless(shutil.which('zstd'), 'zstd unavailable')
+    def test_save_as_copy_of_compressed_rollout(self):
+        folder, _ = self.codex_family()
+        rollout, = folder.glob(f'rollout-*{UID}.jsonl')
+        subprocess.run(['zstd', '-q', '--rm', str(rollout)], check=True)
+        new_id = self.copy_id(self.command('save', UID, '--as-copy'))
+        copy, = (self.a / '.codex').rglob(f'rollout-*{new_id}.jsonl')
+        self.assertIn(new_id, copy.read_text().split('\n')[0])
+
+    def test_save_as_copy_of_fork_with_history_base(self):
+        folder = self.a / '.codex/sessions/2026/12/03'
+        folder.mkdir(parents=True)
+        prefix_id, fork = '55555555-2222-4333-8444-555555555555', '44444444-2222-4333-8444-555555555555'
+        def record(ordinal, kind, **payload):
+            return (json.dumps({'ordinal': ordinal, 'type': kind, 'payload': payload}) + '\n').encode()
+        prefix = record(0, 'session_meta', id=prefix_id) + record(1, 'turn_context', model='m', effort='high')
+        (folder / f'rollout-2026-12-03T12-34-56-{prefix_id}.jsonl').write_bytes(prefix)
+        base = dict(thread_id=prefix_id, end_byte_offset=len(prefix), end_ordinal_exclusive=2)
+        (folder / f'rollout-2026-12-03T12-34-57-{fork}.jsonl').write_bytes(
+            record(2, 'session_meta', id=fork, session_id=fork, history_base=base)
+            + record(3, 'turn_context', model='m', effort='high') + record(4, 'response_item', text='fork work'))
+        new_id = self.copy_id(self.command('save', fork, '--as-copy'))
+        copy, = (self.a / '.codex').rglob(f'rollout-*{new_id}.jsonl')
+        self.assertIn('fork work', copy.read_text())
+        self.assertNotIn('history_base', copy.read_text().split('\n')[0])
+
     def test_restore_codex_as_copy(self):
         folder, windows = self.codex_family()
         self.command('save', UID)
@@ -767,6 +1138,7 @@ class SessionArchiveTest(unittest.TestCase):
         new_id = self.copy_id(output)
         self.assertIn(f"history can still mention {UID} in text. The history can name the Zulip bot profile", output)
         self.assertIn("in another checkout, such as a new git worktree. Add -C <another checkout> to the command", output)
+        self.assertIn(f'looks like the original. So resume {UID} by its ID.', output)
         self.assertIn("The command's last argument is the copy's first message, with rules that tell the copy to stay "
                       f"away from {UID}.", output)
         self.assertNotIn('unarchive', output)
@@ -852,7 +1224,7 @@ class SessionArchiveTest(unittest.TestCase):
         self.codex_family()
         self.command('save', UID)
         with patch.object(native, 'install_rows', side_effect=native.LocalConflict('Conflicting local row.')):
-            with self.assertRaisesRegex(native.ArchiveError, 'fresh profile. For that, set CODEX_HOME') as raised:
+            with self.assertRaisesRegex(native.ArchiveError, 'fresh profile to keep both versions. For that, set CODEX_HOME') as raised:
                 self.command('restore', UID, '--as-copy')
         self.assertNotIn('--as-copy', str(raised.exception))
 
@@ -1719,7 +2091,7 @@ class SessionArchiveTest(unittest.TestCase):
         staged = {f'sessions/2026/12/01/rollout-2026-12-01T12-34-56-{UID}.jsonl': root,
                   f'sessions/2026/12/01/rollout-2026-12-01T12-34-56-{CHILD}.jsonl': child}
         with self.assertRaisesRegex(native.ArchiveError, f'{CHILD} is a side chat'):
-            archive.codex_copy(manifest, staged, Path(tempfile.mkdtemp(dir=self.base)))
+            archive.codex_copy(manifest, staged, Path(tempfile.mkdtemp(dir=self.base)), RESTORE_MODE)
 
     def test_copy_checks_sub_agent_headers(self):
         root = self.base / 'root-rollout'
@@ -1735,7 +2107,7 @@ class SessionArchiveTest(unittest.TestCase):
                 staged = {f'sessions/2026/12/01/rollout-2026-12-01T12-34-56-{UID}.jsonl': root,
                           f'sessions/2026/12/01/rollout-2026-12-01T12-34-56-{CHILD}.jsonl': child}
                 with self.assertRaisesRegex(native.ArchiveError, f'{CHILD}.jsonl. {message}'):
-                    archive.codex_copy(manifest, staged, Path(tempfile.mkdtemp(dir=self.base)))
+                    archive.codex_copy(manifest, staged, Path(tempfile.mkdtemp(dir=self.base)), RESTORE_MODE)
 
     def test_copy_ignores_multi_agent_version_of_requested_session(self):
         # The requested session's header records the multi-agent version of the model that made it, even when the
@@ -1846,7 +2218,7 @@ class SessionArchiveTest(unittest.TestCase):
         staged = {f'sessions/2026/12/01/rollout-2026-12-01T12-34-56-{UID}.jsonl': root,
                   f'sessions/2026/12/01/rollout-2026-12-01T12-34-56-{CHILD}.jsonl': path}
         with self.assertRaisesRegex(native.ArchiveError, f'session {UID} has the sub-agent {CHILD}, whose header'):
-            archive.codex_copy(manifest, staged, scratch)
+            archive.codex_copy(manifest, staged, scratch, RESTORE_MODE)
 
     def test_codex_restore_differing_rows_suggest_copy(self):
         self.codex_family()
@@ -2031,7 +2403,8 @@ class SessionArchiveTest(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in folder.iterdir()), before)
 
     def copy_one(self, header=None, records=(), staged=None, suffix='', rows=None, folder='sessions/2026/12/01/',
-                 extra=None):
+                 extra=None, mode=None):
+        mode = mode or RESTORE_MODE
         path = self.base / 'staged-rollout'
         if staged is None:
             lines = [{'type': 'session_meta', 'payload': header}, *records]
@@ -2040,7 +2413,7 @@ class SessionArchiveTest(unittest.TestCase):
         manifest = {'id': UID, 'members': [UID], 'rows': {} if rows is None else rows, 'files': {}, **(extra or {})}
         scratch = Path(tempfile.mkdtemp(dir=self.base))
         return archive.codex_copy(
-            manifest, {f'{folder}rollout-2026-12-01T12-34-56-{UID}.jsonl{suffix}': path}, scratch)[:2]
+            manifest, {f'{folder}rollout-2026-12-01T12-34-56-{UID}.jsonl{suffix}': path}, scratch, mode)[:2]
 
     def test_copy_manifest_has_no_copy_link(self):
         # The archived copied_from lists what the original comes from, not what the copy comes from.
@@ -2146,7 +2519,7 @@ class SessionArchiveTest(unittest.TestCase):
         scratch.mkdir()
         manifest = {'id': UID, 'members': [UID], 'rows': {}, 'files': {}}
         with self.assertRaisesRegex(native.ArchiveError, 'cannot copy session_index.jsonl. It copies only rollouts'):
-            archive.codex_copy(manifest, {'session_index.jsonl': path}, scratch)
+            archive.codex_copy(manifest, {'session_index.jsonl': path}, scratch, RESTORE_MODE)
 
     def test_copy_rewrites_whole_ids_in_a_line_it_cannot_parse(self):
         cut = ('{"type":"compacted","payload":{"thread_id":"' + UID + '","window_id":"' + CHILD_WINDOW).encode() + b'\n'
@@ -2168,7 +2541,7 @@ class SessionArchiveTest(unittest.TestCase):
         staged = {f'archived_sessions/rollout-2026-12-01T12-34-56-{CHILD}.jsonl': child,
                   f'sessions/2026/12/01/rollout-2026-12-01T12-34-56-{UID}.jsonl': root}
         with self.assertRaisesRegex(native.ArchiveError, f'{UID} is a sub-agent of the Codex session {OTHER}'):
-            archive.codex_copy(manifest, staged, scratch)
+            archive.codex_copy(manifest, staged, scratch, RESTORE_MODE)
 
     def test_agy_save_refusal_suggests_fresh_profile(self):
         data = self.a / '.gemini/antigravity-cli/conversations' / (UID + '.db')
@@ -2735,8 +3108,7 @@ class SessionArchiveTest(unittest.TestCase):
         command = self.command('restore', UID)
         self.assertIn('model_reasoning_effort', command)
         self.command('save', UID)
-        manifest = json.loads(subprocess.check_output(['git', '--git-dir', self.remote, 'show',
-                                                       f'refs/heads/sessions/codex/{UID}:manifest.json']))
+        manifest = self.archived_manifest(UID)
         self.assertEqual(set(manifest['members']), {UID, CHILD})
         with contextlib.closing(sqlite3.connect(target / 'goals_1.sqlite')) as db, db:
             self.assertEqual(db.execute('select * from thread_goals').fetchall(), [(UID, 33)])
@@ -2755,7 +3127,8 @@ class SessionArchiveTest(unittest.TestCase):
         self.at(self.a)
         with self.assertRaisesRegex(native.ArchiveError, f'cannot add this machine.s changes to {UID}.*'
                                     'restore it into a fresh profile.*CODEX_HOME.*codex login.*'
-                                    f'restore {UID} --as-copy'):
+                                    f'restore {UID} --as-copy.*If this machine has work in {UID} that is not in the '
+                                    f'archive, tell Sean, then run save {UID} --as-copy'):
             self.command('save', UID)
 
     def test_agy_live_wal_and_model_override(self):

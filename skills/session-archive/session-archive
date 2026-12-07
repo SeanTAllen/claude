@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import collections
 import contextlib
 import hashlib
 import json
@@ -113,12 +114,51 @@ def receipt_path(remote, tool, uid):
 
 
 def copy_markers(tool):
-    # The folder of .copy-of files on this machine. Each file is named after a copy that restore --as-copy made,
-    # or after a session that restore installed from an archive entry with copied_from. Its first line is the
+    # The folder of .copy-of files on this machine. Each file is named after a copy that --as-copy made, or after
+    # a session that restore installed from an archive entry with copied_from. Its first line is the
     # main session to save for it. The other lines are the sessions it comes from: the original session, its
     # sub-agents, and their own originals. The path has no archive or profile key, because a link is a fact
     # about session IDs, which are random UUIDs.
     return state_root() / 'copies' / tool
+
+
+def save_copy_record(uid):
+    # The copies that save --as-copy made of this machine's version of the Codex session `uid`, one ID per line. A
+    # copy that restore --as-copy made holds an archived revision, not this machine's version, so it is not listed.
+    return state_root() / 'save-copies' / 'codex' / uid
+
+
+def listed_save_copies(uid):
+    # The IDs in the record. A damaged line is ignored, and the other lines still count.
+    try:
+        words = save_copy_record(uid).read_bytes().split()
+    except OSError:
+        return []
+    return [word.decode('ascii') for word in words if re.fullmatch(native.UUID_PATTERN.encode(), word)]
+
+
+def read_save_copies(home, uid):
+    # The listed copies that are installed in this profile.
+    return [copy for copy in listed_save_copies(uid) if native.root_files('codex', home, copy)]
+
+
+def record_save_copy(uid, new):
+    write_lines(save_copy_record(uid), [*listed_save_copies(uid), new])
+
+
+def unsaved_copies_advice(uid, unsaved, save):
+    # For listed copies that have no archive entry: `save` gives the save command for one copy.
+    if len(unsaved) == 1:
+        return (f"This machine already copied its version of {uid} with save --as-copy to {unsaved[0]}, which has no "
+                f"archive entry. Run {save(unsaved[0])} before you make another copy.")
+    return (f"This machine already copied its version of {uid} with save --as-copy to {', '.join(unsaved)}, which "
+            f"have no archive entry. Run {' and '.join(save(copy) for copy in unsaved)} before you make another copy.")
+
+
+def save_command(copy, args):
+    # The save command for a copy, with the settings that the caller gave.
+    return ' '.join(['save', copy, *([f'--model {args.model}'] if args.model else []),
+                     *([f'--effort {args.effort}'] if args.effort else [])])
 
 
 def copy_marker(tool, uid):
@@ -444,12 +484,51 @@ def stable_snapshot(repo, scratch, tool, home, args):
 def save(remote, repo, scratch, args, available):
     uid = args.session
     tool, home, _ = native.locate(uid)
+    if args.as_copy and tool != 'codex':
+        raise ArchiveError(f"--as-copy supports only Codex sessions, and {uid} is from {TOOL_NAMES[tool]}.")
     with profile_lock(home):
-        save_locked(remote, repo, scratch, args, available, tool, home)
+        if args.as_copy:
+            save_copy(remote, repo, scratch, args, available, home)
+        else:
+            save_locked(remote, repo, scratch, args, available, tool, home)
 
 
-def save_locked(remote, repo, scratch, args, available, tool, home):
+def save_copy(remote, repo, scratch, args, available, home):
+    # Saves this machine's version of a Codex session as a new session: the same copy as restore --as-copy, made
+    # from a snapshot of this machine's version instead of an archived revision.
     uid = args.session
+    refuse_inside_copy('codex', home, uid)
+    unsaved = [copy for copy in read_save_copies(home, uid) if ('codex', copy) not in available]
+    if unsaved:
+        raise ArchiveError(unsaved_copies_advice(uid, unsaved, lambda copy: save_command(copy, args)))
+    tree = stable_snapshot(repo, scratch, 'codex', home, args)
+    manifest, staged = extract(repo, scratch, 'codex', uid, rev=tree)
+    copy_manifest, copy_files, new = install_copy('codex', uid, home, manifest, staged, scratch, COPY_MODES['save'])
+    # The main copy's history ends with this command only when the command runs in the main session that it copies.
+    inside = os.environ.get('CODEX_THREAD_ID', '').strip() == uid
+    mode = COPY_MODES['save'] if inside else COPY_MODES['save']._replace(first_message='')
+    then = f"Run {save_command(new, args)} before you continue."
+    interrupted = False
+    try:
+        record_save_copy(uid, new)
+        print(f"Copied this machine's version of codex {uid} as a new session {new}.")
+        save_locked(remote, repo, scratch, argparse.Namespace(**{**vars(args), 'session': new}), available, 'codex',
+                    home)
+    except REPORTED_ERRORS as exc:
+        raise ArchiveError(f"{str(exc).rstrip('.')}. The copy {new} is installed. {then}") from exc
+    except BaseException:
+        interrupted = True
+        raise
+    finally:
+        print(f"Later work in {uid} is not in the copy. Stop work in {uid}. Continue this machine's work in {new} with "
+              "the command below.")
+        print_copy_advice('codex', uid, copy_manifest, copy_files, mode)
+        if interrupted:
+            print(f"The copy {new} is installed. {then}", flush=True)
+
+
+def refuse_inside_copy(tool, home, uid):
+    # Inside a copy, `uid` can be the original's ID from the copy's history, and saving it would not save the copy.
     current = os.environ.get('CODEX_THREAD_ID', '').strip() if tool == 'codex' else ''
     if re.fullmatch(native.UUID_PATTERN, current) and current != uid and uid in copy_lineage(home, current):
         target = copy_target(home, current)
@@ -458,6 +537,11 @@ def save_locked(remote, repo, scratch, args, available, tool, home):
             raise ArchiveError(f"This session, {current}, comes from a copy of a session that includes {uid}. To "
                                f"save this session, run save {target}. To save {uid}, run save {uid} from a session "
                                "that does not come from the copy.")
+
+
+def save_locked(remote, repo, scratch, args, available, tool, home):
+    uid = args.session
+    refuse_inside_copy(tool, home, uid)
     if any(i == uid and t != tool for t, i in available):
         raise ArchiveError("The archive already contains this ID under another CLI.")
     prior = available.get((tool, uid))
@@ -485,6 +569,18 @@ def save_locked(remote, repo, scratch, args, available, tool, home):
                     "the session to a backup, including work that is not in the archive." if tool == 'claude' else
                     f"Save cannot add this machine's changes to {uid} in the archive. To continue from the archived "
                     f"revision, restore it into a fresh profile. {restore_hint(tool, uid)}")
+            if tool == 'codex':
+                copies = read_save_copies(home, uid)
+                unsaved = [copy for copy in copies if ('codex', copy) not in available]
+                if unsaved:
+                    hint += ' ' + unsaved_copies_advice(uid, unsaved, lambda copy: f'save {copy}')
+                elif copies:
+                    hint += (f" This machine already copied its version of {uid} with save --as-copy to "
+                             f"{', '.join(copies)}. Work in {uid} after the last copy, {copies[-1]}, is not in any "
+                             f"copy. If this machine has such work, tell Sean, then run save {uid} --as-copy.")
+                else:
+                    hint += (f" If this machine has work in {uid} that is not in the archive, tell Sean, then run "
+                             f"save {uid} --as-copy. It saves this machine's version as a new session.")
             raise ArchiveError(f"The latest archived revision of {uid} is one that this machine did not save or "
                                f"restore. Save did not change the archive. {hint}")
         parents = ['-p', prior]
@@ -539,15 +635,15 @@ def continues(local, archived):
     return True
 
 
-def blob(repo, name, maximum):
-    spec = 'FETCH_HEAD:' + name
+def blob(repo, name, maximum, rev='FETCH_HEAD'):
+    spec = rev + ':' + name
     if int(git(repo, 'cat-file', '-s', spec)) > maximum:
         raise ArchiveError("Archive object exceeds its size limit.")
     return git(repo, 'cat-file', 'blob', spec)
 
 
-def read_manifest(repo, tool, uid):
-    m = json.loads(blob(repo, 'manifest.json', MANIFEST_LIMIT))
+def read_manifest(repo, tool, uid, rev='FETCH_HEAD'):
+    m = json.loads(blob(repo, 'manifest.json', MANIFEST_LIMIT, rev))
     if (m['format'], m['tool'], m['id']) != (1, tool, uid):
         raise ArchiveError("The archive manifest does not match its ref.")
     members = set(native.session_id(i) for i in m['members'])
@@ -561,19 +657,20 @@ def read_manifest(repo, tool, uid):
     return m, members
 
 
-def stage(repo, path, parts):
+def stage(repo, path, parts, rev='FETCH_HEAD'):
     with path.open('xb') as stream:
         for digest in parts:
             if not re.fullmatch('[0-9a-f]{64}', digest):
                 raise ArchiveError("Invalid chunk digest.")
-            data = blob(repo, digest, CHUNK)
+            data = blob(repo, digest, CHUNK, rev)
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ArchiveError("Corrupt archive chunk.")
             stream.write(data)
 
 
-def extract(repo, scratch, tool, uid):
-    m, members = read_manifest(repo, tool, uid)
+def extract(repo, scratch, tool, uid, rev='FETCH_HEAD'):
+    m, members = read_manifest(repo, tool, uid, rev)
+    scratch = Path(tempfile.mkdtemp(dir=scratch))
     roots = set()
     staged = {}
     for name, parts in m['files'].items():
@@ -585,7 +682,7 @@ def extract(repo, scratch, tool, uid):
                 raise ArchiveError("Multiple native histories for one ID.")
             roots.add(root)
         path = scratch / str(len(staged))
-        stage(repo, path, parts)
+        stage(repo, path, parts, rev)
         staged[name] = path
     if roots != members:
         raise ArchiveError("The archive lacks a native history for a session.")
@@ -670,8 +767,37 @@ FRESH_PROFILE = {
 }
 
 
-# For --as-copy refusals where a fresh profile still works.
+# For restore --as-copy refusals where a fresh profile still works.
 COPY_FALLBACK = f"Restore into a fresh profile instead. {FRESH_PROFILE['codex']}"
+
+# The errors that main reports as a message, not a traceback.
+REPORTED_ERRORS = (ArchiveError, OSError, ValueError, TypeError, KeyError, sqlite3.Error, subprocess.SubprocessError)
+
+
+def fresh_profile_advice(hint):
+    return f"Restore into a fresh profile to keep both versions. {hint}"
+
+
+# The texts that differ between restore --as-copy (from an archived revision) and save --as-copy (from this machine's
+# version). whole_session, install_advice and session_list are format templates; the other fields are plain text.
+# fallback and first_message are empty or start with a space.
+CopyMode = collections.namedtuple('CopyMode', 'verb session rollout outside fallback whole_session install_advice '
+                                  'first_message session_list')
+COPY_MODES = {
+    'restore': CopyMode('Restore', 'archived session', 'archived rollout', 'outside the archive', ' ' + COPY_FALLBACK,
+                        "On the machine that saved {thread}, save {root}. Then restore {root} here with --as-copy.",
+                        fresh_profile_advice(FRESH_PROFILE['codex']), '', "So resume {uid} by its ID."),
+    'save': CopyMode('Save', 'session', 'rollout', 'that is not part of the session',
+                     " Without --as-copy, only plain save can save this machine's version of the session.",
+                     "If {root} is on this machine, run save {root} --as-copy.",
+                     "The copy's new IDs conflict with this profile. Run save {uid} --as-copy again.",
+                     # When save --as-copy runs in the main session that it copies, the copy's history ends with that
+                     # call. Codex shows the call as aborted when the copy resumes, so without this text the agent in
+                     # the copy can run the call again.
+                     " This history ends with the command that made this copy. That command finished. Do not run it "
+                     "again.",
+                     "Tell the two apart by their IDs."),
+}
 
 
 def restore_hint(tool, uid):
@@ -737,7 +863,13 @@ def print_resume(tool, manifest, prompt=None, cwd_label='Source working director
 
 
 def restore_copy(tool, uid, home, manifest, staged, scratch, commit):
-    copy_manifest, copy_files, renamed = codex_copy(manifest, staged, Path(tempfile.mkdtemp(dir=scratch)))
+    copy_manifest, copy_files, new = install_copy(tool, uid, home, manifest, staged, scratch, COPY_MODES['restore'])
+    print(f"Restored {tool} {uid} at {commit} as a new session {new}. Source CLI: {manifest['version']!r}")
+    print_copy_advice(tool, uid, copy_manifest, copy_files, COPY_MODES['restore'])
+
+
+def install_copy(tool, uid, home, manifest, staged, scratch, mode):
+    copy_manifest, copy_files, renamed = codex_copy(manifest, staged, Path(tempfile.mkdtemp(dir=scratch)), mode)
     new = copy_manifest['id']
     earlier = earlier_copies(tool, uid, home)
     if earlier:
@@ -749,18 +881,22 @@ def restore_copy(tool, uid, home, manifest, staged, scratch, commit):
         write_copy_markers(tool, renamed, new, set(renamed.values()) | set(manifest.get('copied_from', [])))
     except OSError as exc:
         remove_copy_markers(tool, renamed)
-        raise ArchiveError(f"Restore could not record on this machine that {new} is a copy of {uid}: {exc}. "
-                           "Restore did not install anything.") from exc
+        raise ArchiveError(f"{mode.verb} could not record on this machine that {new} is a copy of {uid}: {exc}. "
+                           f"{mode.verb} did not install anything.") from exc
     try:
-        install_files(tool, new, home, copy_manifest, copy_files, scratch, FRESH_PROFILE[tool])
+        install_files(tool, new, home, copy_manifest, copy_files, scratch, mode.install_advice.format(uid=uid))
     except BaseException:
         remove_copy_markers(tool, renamed)
         raise
-    print(f"Restored {tool} {uid} at {commit} as a new session {new}. Source CLI: {manifest['version']!r}")
+    return copy_manifest, copy_files, new
+
+
+def print_copy_advice(tool, uid, copy_manifest, copy_files, mode):
+    new = copy_manifest['id']
     print(f"The copy's history can still mention {uid} in text. The history can name the Zulip bot profile, "
           "agent-roster topic, reservations, restart command, working checkout, branch, and pull request of "
           f"{uid}. These belong to {uid}. In Codex's session list, the copy is the most recent session and looks "
-          f"like the original, so resume {uid} by its ID.")
+          f"like the original. {mode.session_list.format(uid=uid)}")
     if any(native.codex_archived(name) and native.primary_id('codex', name) == new for name in copy_files):
         print(f"The original was archived in Codex, so the copy is archived too. Run codex unarchive {new} before "
               "the command below.")
@@ -780,8 +916,8 @@ def restore_copy(tool, uid, home, manifest, staged, scratch, commit):
                 f"your restart command. Do not use the Zulip bot profile, agent-roster topic, or reservations of "
                 f"{uid}. {checkout} Work only in your own checkout. Work on a new branch. Ask Sean before you push to "
                 "a branch or pull request that this history names. Do not use agent tools to resume, message, wait "
-                f"on, or close {uid} or any other session ID from this history. Wait for Sean before you continue any "
-                "task.")
+                f"on, or close {uid} or any other session ID from this history.{mode.first_message} Wait for Sean before "
+                "you continue any task.")
     # The whole prompt is one argument, so the shell rule applies to it, not to the checkout path alone.
     prompt = copy_prompt(named) if cwd else None
     if prompt is None or not native.shell_safe(prompt, os.name == 'nt'):
@@ -789,9 +925,9 @@ def restore_copy(tool, uid, home, manifest, staged, scratch, commit):
     print_resume(tool, copy_manifest, prompt, 'Original checkout')
 
 
-def codex_copy(manifest, staged, scratch):
-    # Gives the archived session, its sub-agents, and their context windows new IDs, so that the copy and
-    # the original can be in the same profile.
+def codex_copy(manifest, staged, scratch, mode):
+    # Gives the session, its sub-agents, and their context windows new IDs, so that the copy and the original can
+    # be in the same profile.
     members = set(manifest['members'])
     ids = {member: str(uuid.uuid4()) for member in sorted(members)}
     rollouts = {}
@@ -802,7 +938,7 @@ def codex_copy(manifest, staged, scratch):
         thread = native.primary_id('codex', name)
         if thread is None:
             continue
-        # Keep the archived file name, without .zst, so that error messages name the archived rollout.
+        # Keep the stored file name, without .zst, so that error messages name the rollout.
         plain = scratch / str(len(rollouts)) / name.rpartition('/')[2].removesuffix('.zst')
         plain.parent.mkdir()
         try:
@@ -828,24 +964,23 @@ def codex_copy(manifest, staged, scratch):
                         for window in native.codex_window_ids(record):
                             ids.setdefault(window, str(uuid.uuid4()))
         except ArchiveError as exc:
-            raise ArchiveError(f"--as-copy cannot copy the archived rollout {name}. {exc}") from exc
+            raise ArchiveError(f"--as-copy cannot copy the {mode.rollout} {name}. {exc}") from exc
         if side_chat:
             source = native.codex_fork_source(header)
             of = f" of the Codex session {source}" if source else ""
-            raise ArchiveError(f"{thread} is a side chat{of}. --as-copy cannot copy a side chat. {COPY_FALLBACK}")
+            raise ArchiveError(f"{thread} is a side chat{of}. --as-copy cannot copy a side chat.{mode.fallback}")
         if outside and thread == manifest['id']:
             root = native.codex_root_id(header)
             root = root if root in outside else min(outside)
             raise ArchiveError(f"{thread} is a sub-agent of the Codex session {root}. --as-copy copies only a whole "
-                               f"session. On the machine that saved {thread}, save {root}. Then restore {root} here "
-                               "with --as-copy.")
+                               "session. " + mode.whole_session.format(thread=thread, root=root))
         if outside:
-            raise ArchiveError(f"The archived session {manifest['id']} has the sub-agent {thread}, whose header names "
-                               f"a parent outside the archive. --as-copy cannot copy the session. {COPY_FALLBACK}")
+            raise ArchiveError(f"The {mode.session} {manifest['id']} has the sub-agent {thread}, whose header names "
+                               f"a parent {mode.outside}. --as-copy cannot copy the session.{mode.fallback}")
         if older or (thread != manifest['id'] and native.codex_unsupported_sub_agent(header)):
-            raise ArchiveError(f"The archived session {manifest['id']} has sub-agents or tool calls from a Codex "
+            raise ArchiveError(f"The {mode.session} {manifest['id']} has sub-agents or tool calls from a Codex "
                                "multi-agent version other than v2. --as-copy copies only sessions whose sub-agents "
-                               f"and tool calls use multi-agent v2. {COPY_FALLBACK}")
+                               f"and tool calls use multi-agent v2.{mode.fallback}")
         rollouts[name] = plain
     new_members = {ids[member] for member in members}
     copied = {}
@@ -857,8 +992,8 @@ def codex_copy(manifest, staged, scratch):
                 for line in source:
                     line = native.rewrite_codex_ids(line, ids, members)
                     if native.codex_old_ids(line, ids):
-                        raise ArchiveError(f"--as-copy cannot copy the archived rollout {name}. It has an ID from "
-                                           f"the original in a form that --as-copy cannot replace. {COPY_FALLBACK}")
+                        raise ArchiveError(f"--as-copy cannot copy the {mode.rollout} {name}. It has an ID from "
+                                           f"the original in a form that --as-copy cannot replace.{mode.fallback}")
                     output.write(line)
             path = target
         copied[new_name] = path
@@ -916,7 +1051,7 @@ def install_snapshot(tool, uid, home, manifest, staged, scratch, revision, held)
             replace_local(tool, uid, home, manifest, staged, scratch, entries)
             return
     try:
-        install_files(tool, uid, home, manifest, staged, scratch, restore_hint(tool, uid))
+        install_files(tool, uid, home, manifest, staged, scratch, fresh_profile_advice(restore_hint(tool, uid)))
     except native.LocalDiffers as exc:
         # As for Claude Code: only a session that this machine still has can be saved.
         if revision in held and native.root_files(tool, home, uid):
@@ -938,7 +1073,7 @@ def replace_local(tool, uid, home, manifest, staged, scratch, entries):
             target.parent.mkdir(parents=True, exist_ok=True)
             moved.append((entry, target))
             os.replace(entry, target)
-        install_files(tool, uid, home, manifest, staged, scratch, FRESH_PROFILE[tool])
+        install_files(tool, uid, home, manifest, staged, scratch, fresh_profile_advice(FRESH_PROFILE[tool]))
     except BaseException as exc:
         stranded = []
         for entry, target in reversed(moved):
@@ -981,7 +1116,8 @@ def remove_empty_folders(path):
         path.rmdir()
 
 
-def install_files(tool, uid, home, manifest, staged, scratch, hint):
+def install_files(tool, uid, home, manifest, staged, scratch, advice):
+    # `advice` follows each refusal and tells the user what to do instead.
     members = set(manifest['members'])
     primary_names = {native.primary_id(tool, name): name for name in staged if native.primary_id(tool, name)}
     primary_paths = {home / name for name in primary_names.values()}
@@ -994,21 +1130,18 @@ def install_files(tool, uid, home, manifest, staged, scratch, hint):
             if tool == 'codex':
                 local_primary[primary_names[member]] = native.selected_rollout(home, member, local_paths)
             elif any(staged_name(home, path.relative_to(home).as_posix(), staged) is None for path in local_paths):
-                raise native.LocalDiffers(f"A local {tool} session already uses {member} at another path. Restore "
-                                          f"into a fresh profile. {hint}")
+                raise native.LocalDiffers(f"A local {tool} session already uses {member} at another path. {advice}")
     for member in local_members:
         existing_members, existing_files = native.discover(tool, home, member)
         extra = {key for key in existing_files
                  if staged_name(home, key, staged) is None and not native.primary_id(tool, key)}
         if set(existing_members) - members or extra:
-            raise native.LocalDiffers("The local session has additional histories or artifacts. Restore into a fresh "
-                                      f"profile. {hint}")
+            raise native.LocalDiffers(f"The local session has additional histories or artifacts. {advice}")
     if local_members:
         local_rows = native.scoped_rows(tool, home, members)
         for table, rows in local_rows.items():
             if any(row not in manifest['rows'].get(table, []) for row in rows):
-                raise native.LocalDiffers(f"Local {table} data differs from the archive. Restore into a fresh "
-                                          f"profile. {hint}")
+                raise native.LocalDiffers(f"Local {table} data differs from the archive. {advice}")
     new = []
     for name, source in staged.items():
         path = local_primary.get(name, home / name)
@@ -1017,8 +1150,7 @@ def install_files(tool, uid, home, manifest, staged, scratch, hint):
             raise ArchiveError(f"Close the local Antigravity session before restoring {uid}.")
         if path.exists():
             if not path.is_file() or not same_native_file(tool, home, name, path, source, scratch):
-                raise native.LocalDiffers(f"Local session data differs at {path}. Restore into a fresh profile to keep "
-                                          f"both versions. {hint}")
+                raise native.LocalDiffers(f"Local session data differs at {path}. {advice}")
         else:
             new.append((path, source))
     created = []
@@ -1032,7 +1164,7 @@ def install_files(tool, uid, home, manifest, staged, scratch, hint):
             if path.is_file() and identical(path, source):
                 path.unlink()
         if isinstance(exc, native.LocalConflict):
-            raise native.LocalDiffers(f"{exc} Restore into a fresh profile. {hint}") from exc
+            raise native.LocalDiffers(f"{exc} {advice}") from exc
         raise
 
 
@@ -1044,6 +1176,9 @@ def main():
     saver.add_argument('session', type=native.session_id)
     saver.add_argument('--model', help='model selected in the source session')
     saver.add_argument('--effort', help='reasoning effort selected in the source session')
+    saver.add_argument('--as-copy', action='store_true',
+                       help="install this machine's version of a Codex session as a new session with new IDs, and "
+                            "save the new session")
     restorer = actions.add_parser('restore')
     restorer.add_argument('session', type=native.session_id)
     restorer.add_argument('--as-copy', action='store_true',
@@ -1069,5 +1204,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ArchiveError, OSError, ValueError, TypeError, KeyError, sqlite3.Error, subprocess.SubprocessError) as exc:
+    except REPORTED_ERRORS as exc:
         sys.exit(str(exc))
