@@ -50,7 +50,7 @@ python3 ~/.claude/skills/graphql-bash/issue-field.py set OWNER/REPO NUMBER "Prio
 
 ### Reporting on Zulip
 
-Load `/zulip` and report to the `issue-triage` channel on Pony Development (create the channel with a short description and subscribe Sean if it does not exist yet):
+Load `/zulip` and report to the `issue-triage` channel on Pony Development:
 
 - **Org-wide run**: post to topic `Priority`, grouping updated issues by repository.
 - **Single-repo run**: post to topic `<owner/repo> — Priority`.

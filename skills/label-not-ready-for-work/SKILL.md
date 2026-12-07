@@ -42,7 +42,7 @@ Apply labels directly with `gh issue edit NUMBER --repo OWNER/REPO --add-label .
 
 ### Reporting on Zulip
 
-Load `/zulip` and report to the `issue-triage` channel on Pony Development (create the channel with a short description and subscribe Sean if it does not exist yet):
+Load `/zulip` and report to the `issue-triage` channel on Pony Development:
 
 - **Org-wide run**: post to topic `Not ready for work`, grouping updated issues by repository.
 - **Single-repo run**: post to topic `<owner/repo> — Not ready for work`.

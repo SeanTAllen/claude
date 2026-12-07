@@ -11,7 +11,7 @@ Load [autonomous mode](../autonomous-mode/SKILL.md), [Zulip](../zulip/SKILL.md) 
 
 Reserve one anchor issue at a time by default, and expand to a confirmed cluster only when diagnosis shows one shared root cause resolves multiple open bugs (see below). On resumption, compare your autonomous-mode notes with the live issue, PR and Zulip topics. Resume the active issue or cluster first. Keep the reservation while you wait for CI or for Sean's answer on a viable fix.
 
-For a queue request, start a topic for the run in the project's channel. Post decisions you make outside an issue reservation, such as which issue to take next, in that topic. Post each issue's decision-log entries and questions in its issue topic.
+For a queue request, use a `Workstream` channel for the run, as the [Zulip skill](../zulip/SKILL.md#find-or-create-a-channel) describes. Start a topic for the run there. Post decisions you make outside an issue reservation, such as which issue to take next, in that topic. Post each issue's decision-log entries and questions in its issue topic.
 
 ## Choose and reserve one issue
 
