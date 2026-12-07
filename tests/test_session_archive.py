@@ -1,3 +1,4 @@
+import hashlib
 import io
 import stat
 import shlex
@@ -65,6 +66,18 @@ class SessionArchiveTest(unittest.TestCase):
                 raise subprocess.CalledProcessError(128, ['git', 'push'])
             return result
         return patch.object(archive, 'git', side_effect=run)
+
+    def missing_after_push(self, prior):
+        # Records the objects of prior that the scratch repository still lacks after save's push.
+        git = archive.git
+        missing = []
+        def run(path, *args, **kwargs):
+            result = git(path, *args, **kwargs)
+            if args[0] == 'push':
+                listing = git(path, 'rev-list', '--objects', '--missing=print', '--no-object-names', prior)
+                missing.extend(line[1:] for line in listing.decode().splitlines() if line.startswith('?'))
+            return result
+        return patch.object(archive, 'git', side_effect=run), missing
 
     def receipt_text(self, home):
         receipt, = (home / '.local/state/session-archive').rglob(UID)
@@ -620,6 +633,45 @@ class SessionArchiveTest(unittest.TestCase):
                 patch.object(native, 'boot_time', return_value=10**10):
             self.assertEqual([path for path, *_ in native.claude_open_records(self.a / '.claude', UID)], [record])
 
+    def test_save_fetches_only_the_prior_tree(self):
+        transcript = self.claude()
+        side = transcript.with_suffix('') / 'tool-results/output'
+        side.parent.mkdir(parents=True)
+        side.write_bytes(b'only in the first revision')
+        self.command('save', UID)
+        ref = f'refs/heads/sessions/claude/{UID}'
+        prior = self.revision(ref)
+        prior_manifest = self.revision(f'{ref}:manifest.json')
+        prior_side = self.revision(f"{ref}:{hashlib.sha256(b'only in the first revision').hexdigest()}")
+        side.write_bytes(b'only in the second revision')
+        with transcript.open('a') as stream:
+            stream.write('{"turn": 2}\n')
+        recording, missing = self.missing_after_push(prior)
+        with recording:
+            self.command('save', UID)
+        self.assertEqual(self.revision(f'{ref}^'), prior)
+        self.assertIn(prior_side, missing)
+        self.assertIn(prior_manifest, missing)
+        subprocess.run(['git', '--git-dir', self.remote, 'fsck', '--no-dangling'], check=True, capture_output=True)
+
+    def test_only_a_local_archive_overrides_upload_pack(self):
+        repo = self.base / 'scratch.git'
+        archive.git_init(repo)
+        run = archive.run
+        def private_repo(args, **kwargs):
+            return b'PRIVATE\n' if args[0] == 'gh' else run(args, **kwargs)
+        with patch.dict(os.environ, {'SESSION_ARCHIVE_REMOTE': 'git@github.com:someone/archive.git'}), \
+                patch.object(archive, 'run', side_effect=private_repo):
+            archive.archive_remote(repo)
+        result = subprocess.run(['git', '--git-dir', repo, 'config', '--get', 'remote.archive.uploadpack'],
+                                capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        local = self.base / 'local-scratch.git'
+        archive.git_init(local)
+        archive.archive_remote(local)
+        self.assertIn(b'uploadpack.allowFilter=true',
+                      subprocess.check_output(['git', '--git-dir', local, 'config', '--get', 'remote.archive.uploadpack']))
+
     def test_restore_holds_profile_lock_while_fetching(self):
         self.claude()
         self.command('save', UID)
@@ -862,19 +914,34 @@ class SessionArchiveTest(unittest.TestCase):
         self.assertEqual(self.backups(self.b), [backup])
 
     def test_transcript_that_continues_archive_without_receipt(self):
-        transcript = self.claude()
-        self.command('save', UID)
-        first = self.revision(f'refs/heads/sessions/claude/{UID}')
-        with transcript.open('a') as stream:
-            stream.write('{"turn": "newer"}\n')
-        receipts = self.a / '.local/state/session-archive'
-        for receipt in receipts.rglob(UID):
-            receipt.unlink()
-        with self.assertRaisesRegex(native.ArchiveError, 'changed session .* after revision'):
-            self.command('restore', UID)
-        self.assertEqual(self.backups(self.a), [])
-        self.command('save', UID)
-        self.assertEqual(self.revision(f'refs/heads/sessions/claude/{UID}^'), first)
+        for version in ('0', '2'):
+            with self.subTest(protocol=version):
+                self.setUp()
+                transcript = self.claude()
+                side = transcript.with_suffix('') / 'tool-results/output'
+                side.parent.mkdir(parents=True)
+                side.write_bytes(b'side ' + version.encode())
+                self.command('save', UID)
+                ref = f'refs/heads/sessions/claude/{UID}'
+                first = self.revision(ref)
+                prior_side = self.revision(f"{ref}:{hashlib.sha256(b'side ' + version.encode()).hexdigest()}")
+                side.write_bytes(b'changed side ' + version.encode())
+                with transcript.open('a') as stream:
+                    stream.write('{"turn": "newer"}\n')
+                for receipt in (self.a / '.local/state/session-archive').rglob(UID):
+                    receipt.unlink()
+                protocol = {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'protocol.version',
+                            'GIT_CONFIG_VALUE_0': version}
+                with patch.dict(os.environ, protocol):
+                    with self.assertRaisesRegex(native.ArchiveError, 'changed session .* after revision'):
+                        self.command('restore', UID)
+                    self.assertEqual(self.backups(self.a), [])
+                    recording, missing = self.missing_after_push(first)
+                    with recording:
+                        self.command('save', UID)
+                self.assertEqual(self.revision(f'{ref}^'), first)
+                # The lineage check reads the manifest and transcript, not the other archived files.
+                self.assertIn(prior_side, missing)
 
     def test_open_records_that_cannot_be_checked(self):
         transcript = self.claude()

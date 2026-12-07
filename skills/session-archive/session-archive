@@ -39,7 +39,7 @@ def run(args, **kwargs):
     if args[0] == 'git':
         for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_INDEX_FILE',
                     'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_PREFIX', 'GIT_GRAFT_FILE',
-                    'GIT_REPLACE_REF_BASE', 'GIT_SHALLOW_FILE', 'GIT_NAMESPACE', 'GIT_CONFIG'):
+                    'GIT_REPLACE_REF_BASE', 'GIT_SHALLOW_FILE', 'GIT_NAMESPACE', 'GIT_CONFIG', 'GIT_NO_LAZY_FETCH'):
             env.pop(key, None)
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, env=env, **kwargs).stdout
 
@@ -61,9 +61,10 @@ def archive_remote(repo):
     value = os.environ.get('SESSION_ARCHIVE_REMOTE', '')
     if not value:
         raise ArchiveError("Set SESSION_ARCHIVE_REMOTE to the private GitHub repository URL or a local bare repository path.")
-    local = Path(value).expanduser()
-    if local.is_dir():
-        value = str(local.resolve())
+    path = Path(value).expanduser()
+    local = path.is_dir()
+    if local:
+        value = str(path.resolve())
         if git(value, 'rev-parse', '--is-bare-repository').strip() != b'true':
             raise ArchiveError("The local archive must be a bare Git repository.")
         identity = value
@@ -75,6 +76,13 @@ def archive_remote(repo):
         if visibility.strip() != b'PRIVATE':
             raise ArchiveError("The archive repository must be private.")
     git(repo, 'remote', 'add', 'archive', value)
+    git(repo, 'config', 'promisor.quiet', 'true')
+    if local:
+        # Save fetches without blobs, and Git fetches a missing blob when save reads it. Git's
+        # upload-pack refuses a filter, and under protocol v0 a request for one object, unless these
+        # settings allow them. GitHub allows both.
+        git(repo, 'config', 'remote.archive.uploadpack',
+            'git -c uploadpack.allowFilter=true -c uploadpack.allowAnySHA1InWant=true upload-pack')
     for flags in ([], ['--push']):
         urls = git(repo, 'remote', 'get-url', *flags, '--all', 'archive').decode().splitlines()
         if len(urls) != 1 or (urls[0] != value and github_repo(urls[0]) != identity):
@@ -289,7 +297,12 @@ def save_locked(remote, repo, scratch, args, available, tool, home):
     tree = stable_snapshot(repo, scratch, tool, home, args)
     parents = []
     if prior:
-        git(repo, 'fetch', '--quiet', '--depth=1', '--', 'archive', ref)
+        # Git fetches a missing blob, such as the manifest or the archived transcript, when save reads
+        # it. Git before 2.27 accepts a filter only with these settings already in place.
+        for key, value in (('core.repositoryformatversion', '1'), ('extensions.partialClone', 'archive'),
+                           ('remote.archive.promisor', 'true')):
+            git(repo, 'config', key, value)
+        git(repo, 'fetch', '--quiet', '--depth=1', '--filter=blob:none', '--', 'archive', ref)
         fetched = git(repo, 'rev-parse', 'FETCH_HEAD').decode().strip()
         if fetched != prior:
             raise ArchiveError("The remote archive changed during save. Retry.")
@@ -317,7 +330,8 @@ def save_locked(remote, repo, scratch, args, available, tool, home):
         owner = 'refs/tags/session-archive-owner/' + uid
         leases.append('--force-with-lease=' + owner + ':')
         updates.append(commit + ':' + owner)
-    git(repo, 'push', '--atomic', '--quiet', *leases, '--', 'archive', *updates)
+    # With a thin pack, Git would download the prior manifest to use it as a delta base.
+    git(repo, 'push', '--atomic', '--quiet', '--no-thin', *leases, '--', 'archive', *updates)
     try:
         write_receipt(receipt, {commit})
     except OSError as exc:
