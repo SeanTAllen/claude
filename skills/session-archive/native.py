@@ -166,15 +166,22 @@ def claude_side_folders(home, uid):
 
 
 def claude_files(home, uid, project):
-    # The local files that restore replaces with the archived session in project: every transcript
-    # of the session, each transcript's folder, the session folder in project and the side folders.
-    # Unlike discover(), this accepts any number of transcripts, including none.
+    # Returns the top-level local entries of session uid, for an archived copy in project, and the
+    # files under them: each transcript of uid in any project, each transcript's folder,
+    # projects/<project>/<uid> and the side folders. Unlike discover(), it allows any number of
+    # transcripts, including none. On a case-insensitive filesystem two candidate paths can name one
+    # folder, so each folder is listed once.
     if len(safe_relative(f'projects/{project}/{uid}')) != 3:
         raise ArchiveError("Invalid archive member path.")
     transcripts = root_files('claude', home, uid)
     candidates = {*transcripts, *(path.with_suffix('') for path in transcripts),
                   home / 'projects' / project / uid, *claude_side_folders(home, uid)}
-    entries = sorted(path for path in candidates if os.path.lexists(path))
+    entries, seen = [], set()
+    for path in sorted(path for path in candidates if os.path.lexists(path)):
+        info = path.lstat()
+        if (info.st_dev, info.st_ino) not in seen:
+            seen.add((info.st_dev, info.st_ino))
+            entries.append(path)
     files = {}
     for entry in entries:
         add_tree(files, home, entry)
@@ -182,28 +189,53 @@ def claude_files(home, uid, project):
 
 
 def claude_open_records(home, uid):
-    # Claude Code records each running session in sessions/<pid>.json. A record can outlive its
-    # process, so a record counts only while its process may still run. A process in another PID
-    # namespace cannot be checked from here, so its record counts.
+    # Returns (record path, reason) for each record that shows a process that may have session uid
+    # open. Claude Code records each running session in sessions/<pid>.json. A record can outlive
+    # its process, so a record counts as open only while its process may still run.
     folder = home / 'sessions'
     domain = pid_domain()
+    booted = boot_time() if domain else None
     found = []
     for path in sorted(folder.glob('*.json')) if folder.is_dir() else []:
         entry = read_record(path)
         if entry is UNREADABLE:
-            # The record names its process in the file name. Count it while that process runs.
+            # The file name gives the process. The record can belong to any session, so it counts
+            # as open while that process runs.
             pid = int(path.stem) if path.stem.isascii() and path.stem.isdigit() else 0
-            if 0 < pid < 2**31 and process_running(pid, None):
-                found.append(path)
+            if valid_pid(pid) and process_running(pid, None):
+                found.append((path, f'the record cannot be read while process {pid} runs'))
             continue
         if entry is None or entry.get('sessionId') != uid:
             continue
-        pid, started = entry.get('pid'), entry.get('procStart')
-        # Claude Code writes PIDs that fit in 31 bits; any other value cannot name a process here.
-        if (type(pid) is not int or not 0 < pid < 2**31 or domain is not None and entry.get('pidDomain') not in (None, domain)
-                or process_running(pid, started if isinstance(started, str) else None)):
-            found.append(path)
+        pid, started, record_domain = entry.get('pid'), entry.get('procStart'), entry.get('pidDomain')
+        if not valid_pid(pid):
+            found.append((path, 'the record has no valid process ID'))
+        elif domain is not None and record_domain not in (None, domain):
+            # This process cannot see a process in another PID namespace. One that started before
+            # this system booted cannot be running.
+            started_at = entry.get('startedAt')
+            same_machine = isinstance(record_domain, str) and record_domain.split(':')[:2] == domain.split(':')[:2]
+            if not (same_machine and booted is not None and isinstance(started_at, (int, float))
+                    and not isinstance(started_at, bool) and started_at / 1000 < booted):
+                found.append((path, f'process {pid} runs in another PID namespace and cannot be checked from here'))
+        elif process_running(pid, started if isinstance(started, str) else None):
+            found.append((path, f'process {pid} is running'))
     return found
+
+
+def valid_pid(pid):
+    # A value outside 1..2**31-1 cannot name a process, so the record cannot be checked.
+    return type(pid) is int and 0 < pid < 2**31
+
+
+def boot_time():
+    try:
+        for line in Path('/proc/stat').read_text().splitlines():
+            if line.startswith('btime '):
+                return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
 
 
 UNREADABLE = object()
@@ -250,26 +282,30 @@ def process_running(pid, started):
         kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
         kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
         kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        process_query_limited_information, error_access_denied, still_active = 0x1000, 5, 259
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
         if not handle:
-            return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED: the process exists.
+            return ctypes.get_last_error() == error_access_denied
         try:
             code = wintypes.DWORD()
-            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == still_active
         finally:
             kernel32.CloseHandle(handle)
     if Path('/proc/self/stat').is_file():
         try:
             fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
-        except (OSError, IndexError):
+        except FileNotFoundError:
             return False
-        # Field 22 of /proc/<pid>/stat is the start time. A different value means a reused PID.
+        except (OSError, IndexError):
+            return True
+        # The fields after the command name start at field 3, so fields[19] is field 22, the start
+        # time. A different start time means the PID now names another process.
         return started is None or (len(fields) > 19 and fields[19] == started)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    except PermissionError:
+    except OSError:
         return True
     return True
 
