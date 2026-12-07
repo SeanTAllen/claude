@@ -1766,10 +1766,25 @@ class SessionArchiveTest(unittest.TestCase):
                                 check=True, encoding='utf-8')
         self.assertEqual(json.loads(result.stdout), [argument])
 
+    def test_posix_command_quotes_every_argument(self):
+        self.assertEqual(archive.shell_command(['codex', '%self', '=ls', 'a b', "it's"], False),
+                         "codex '%self' '=ls' 'a b' 'it'\"'\"'s'")
+        self.assertEqual(archive.shell_command(['/x y/python', 'a'], False), "'/x y/python' 'a'")
+
+    def test_posix_command_keeps_arguments_in_sh_and_zsh(self):
+        arguments = ["it's", '/tmp/"q"', '%self', '=ls', 'x==ls', 'a=b', '$HOME *']
+        command = archive.shell_command(['printf', '%s\\n', *arguments], False)
+        for shell in (['sh', '-c'], ['zsh', '-f', '-o', 'magic_equal_subst', '-c']):
+            with self.subTest(shell=shell[0]):
+                if os.name == 'nt' or not shutil.which(shell[0]):
+                    self.skipTest(f'needs {shell[0]}')
+                result = subprocess.run([*shell, command], capture_output=True, text=True, check=True)
+                self.assertEqual(result.stdout.splitlines(), arguments)
+
     @unittest.skipUnless(shutil.which('fish'), 'needs fish')
     def test_posix_command_keeps_arguments_in_fish(self):
         # Every argument that native.shell_safe accepts for POSIX comes through fish unchanged.
-        arguments = ["it's", 'it\u2019s', '/tmp/"q"', "/tmp/a'b'; echo INJECTED; #", '$HOME (x) *']
+        arguments = ["it's", 'it\u2019s', '/tmp/"q"', "/tmp/a'b'; echo INJECTED; #", '$HOME (x) *', '%self', '=ls']
         for argument in arguments:
             with self.subTest(argument=argument):
                 self.assertTrue(native.shell_safe(argument, False))
