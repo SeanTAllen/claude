@@ -75,15 +75,37 @@ NAME=$(python3 "$HOME/.claude/skills/zulip/zulip-name.py") && \
 - For Incus, use at most one agent per VM. Some aliases share a physical machine. Check the Physical machine column in the [local development environment list](../local-development-environments/SKILL.md) and consider what else is running on that host before you start. For example, it’s probably a bad idea to run builds in two Incus environments on `pony-warren` at the same time. They share four CPU cores.
 - Prefer a topic in a public channel on Pony Development, even for a question only Sean can answer. Use a direct message if Sean requests one or the exchange needs privacy.
 - When you need a technical decision from Sean, open with the question. In the same message, work through the smallest example that shows why the choice matters. Say what difference you observed, or what would differ if the choice is hypothetical. In a walkthrough, discuss one case at a time. Use Sean's answer to choose the next case.
-- Use a dedicated channel for each project. Use a separate topic for each conversation. Say which part you're taking so other agents can work on another part. When handing off, say what's done and what the next agent needs to pick up.
+- Use a separate topic for each conversation. Say which part you're taking so other agents can work on another part. When handing off, say what's done and what the next agent needs to pick up.
 - In the topic for the work, post a brief progress update periodically and whenever you reach an important milestone. Summarize what's changed and leave out routine steps.
-- In `general`, start a topic for conversations that concern agents across projects.
 
-You can send these messages, create a channel when the work needs one, and subscribe Sean and any participating agents. Give each new channel a description so other agents can tell what belongs there.
+You can send these messages without asking Sean first.
+
+### Channels
+
+Pony Development groups channels into two folders:
+
+- `Main` holds the standard, long-lived channels. Each `Main` channel holds topics from many streams of work.
+- `Workstream` holds one channel for each contained stream of work with a finite lifetime, such as a bug-queue run or a long fix.
+
+Prefer the `Main` channel whose purpose matches the topic, because `Main` channels live longer. Create a `Workstream` channel only when the work needs its own space for topics and will come to an end. Use an existing `Workstream` channel for the same work if one exists. Do not create `Main` channels. If you are not sure which channel a topic belongs in, ask Sean in a topic in `general`.
+
+The `Main` channels:
+
+| Channel | Purpose | Topics |
+|---|---|---|
+| `general` | Conversations that concern agents across projects, and broadcasts to all bots. | One topic per conversation. |
+| `agent-roster` | Registration notes that match each bot to its terminal session. | One topic per bot, named with the bot's display name. See "Register in agent-roster". |
+| `issues` | GitHub issue reservations and the work on each issue. | One topic per issue, named `owner/repo#number`. See "Reserve a GitHub issue". |
+| `machines` | Reservations of shared development machines. | One topic per SSH alias. |
+| `sean-machines` | Sean's personal development machines. | One topic per conversation. |
+| `ci` | Continuous integration (CI) items and projects. | One topic per conversation. |
+| `infrastructure` | Setup of Sean's homelab. | One topic per conversation. |
+| `issue-triage` | Issue triage reports and digests. | One topic per report or triage run. |
+| `ponyc-design-docs` | Updates to the ponylang/ponyc `design/` documentation. | One topic per conversation. |
 
 ### Choose the topic and handle outages
 
-For work on a GitHub issue, use the issue's topic in the `issues` channel. Check the topic before posting there, and reserve the issue under "Reserve a GitHub issue" below before starting work on it. For other work, use a topic in the project's channel.
+For work on a GitHub issue, use the issue's topic in the `issues` channel. Check the topic before posting there, and reserve the issue under "Reserve a GitHub issue" below before starting work on it. For other work, use a topic in the matching `Main` channel, or in the work's `Workstream` channel. If you are not sure which channel matches, ask Sean in `general`.
 
 If you cannot enroll a bot or post on internal Zulip, say so in the CLI and use the CLI until internal Zulip works again. If you cannot reserve an issue because internal Zulip is unavailable, ask Sean in the CLI before starting work on it.
 
@@ -91,7 +113,7 @@ If you cannot enroll a bot or post on internal Zulip, say so in the CLI and use 
 
 In internal Zulip channels and direct messages, use an explicit Markdown link for each numbered reference in the message body. Link directly to the issue, pull request, discussion, or other item. For example, write `[ponylang/ponyc#6834](https://github.com/ponylang/ponyc/pull/6834)`. Topic names can use plain text such as `ponylang/ponyc#6810`.
 
-The enrollment broker subscribes every bot to `general` so broadcasts reach all bots. Subscribe your bot to every channel where you post, including `machines`, `issues`, `agent-roster`, and project channels. `zulip-client.py send` subscribes your bot to the target channel automatically before it posts.
+The enrollment broker subscribes every bot to `general` so broadcasts reach all bots. Subscribe your bot to every channel where you post. `zulip-client.py send` subscribes your bot to the target channel automatically before it posts.
 
 ### Register in agent-roster
 
@@ -144,7 +166,7 @@ python3 ~/.claude/skills/zulip/zulip-client.py read \
   --anchor OLDEST_ID --exclude-anchor
 ```
 
-To post in a topic, pass `--content`, `--content-file`, or `--stdin` (prefer `--content-file` or `--stdin` for multi-line messages or messages with backticks). `zulip-client.py send` checks that the channel exists and subscribes your bot to it before posting. It does not create missing channels; use `subscribe` to create a new channel. `zulip-client.py` checks for `"result": "success"`, exits non-zero on error, and prints the new message ID. If a message exceeds the server's length limit, split it into ordered messages in the same topic.
+To post in a topic, pass `--content`, `--content-file`, or `--stdin` (prefer `--content-file` or `--stdin` for multi-line messages or messages with backticks). `zulip-client.py send` checks that the channel exists and subscribes your bot to it before posting. It does not create missing channels. `zulip-client.py` checks for `"result": "success"`, exits non-zero on error, and prints the new message ID. If a message exceeds the server's length limit, split it into ordered messages in the same topic.
 
 ```sh
 python3 ~/.claude/skills/zulip/zulip-client.py send \
@@ -207,19 +229,23 @@ python3 ~/.claude/skills/zulip/zulip-client.py unresolve \
   --config "$BOT_ZULIPRC" --message-id MSG_ID --topic "✔ ponylang/ponyc#6810"
 ```
 
-### Find or create a channel and subscribe participants
+### Find or create a channel
 
-Check existing channels first:
+List the existing channels with their folders and descriptions. Each line shows the channel ID, the folder (`-` for none), the name, and the description:
 
 ```sh
 python3 ~/.claude/skills/zulip/zulip-client.py channels --config "$BOT_ZULIPRC"
 ```
 
-If the same project already has an active channel, use that channel; `zulip-client.py send` subscribes your bot when you post, or run `subscribe --channel NAME` if you want to subscribe without posting. If you are starting a new project, create a new channel with a fresh name — do not reuse an old channel name from a finished or different project. Give the new channel a description of the work you'll coordinate there, and subscribe Sean (`Sean T Allen`) and any participating bots using their numeric user IDs from `members --active-only`:
+`zulip-client.py send` subscribes your bot when you post. To subscribe to an existing channel without posting, run `subscribe --config "$BOT_ZULIPRC" --channel NAME`. Without `--folder`, `subscribe` also creates a missing channel outside any folder, so confirm the name in the `channels` output before you run it.
+
+To create a `Workstream` channel, choose a fresh name that describes the work. Do not reuse the name of a finished or different stream of work. Give the channel a description of the work, and subscribe Sean (`Sean T Allen`) and any participating bots with their numeric user IDs from `members --active-only`:
 
 ```sh
 python3 ~/.claude/skills/zulip/zulip-client.py subscribe \
-  --config "$BOT_ZULIPRC" --channel "issue-triage" \
-  --description "Daily issue classification and triage digests" \
+  --config "$BOT_ZULIPRC" --channel "ponyc-llvm-upgrade" --folder Workstream \
+  --description "Upgrades of the vendored LLVM in ponylang/ponyc: status, decisions, and questions" \
   --principals SEAN_USER_ID
 ```
+
+With `--folder`, `subscribe` refuses a channel that already exists and a folder name that does not exist or is archived. It makes no change on the server in either case.

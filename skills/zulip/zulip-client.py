@@ -264,6 +264,35 @@ def cmd_unresolve(args, opener=urllib.request.urlopen):
         print(new_topic)
 
 
+def channel_folders(args, opener):
+    data = api_request(args.config, "GET", "channel_folders", params={"include_archived": "true"}, opener=opener)
+    return data.get("channel_folders") or []
+
+
+def folder_id_for_new_channel(args, opener):
+    folders = [folder for folder in channel_folders(args, opener) if not folder.get("is_archived")]
+    matches = [folder["id"] for folder in folders if folder["name"] == args.folder]
+    if not matches:
+        names = ", ".join(sorted(folder["name"] for folder in folders)) or "none"
+        raise ZulipError(f"No channel folder named {args.folder!r}. Folders: {names}.")
+    # A get_stream_id lookup of a missing channel fails with a generic BAD_REQUEST, which cannot be
+    # told apart from other errors, so look for the name in the channel list.
+    data = api_request(
+        args.config,
+        "GET",
+        "streams",
+        params={"include_public": "true", "include_subscribed": "true"},
+        opener=opener,
+    )
+    wanted = args.channel.casefold()
+    if any(stream.get("name", "").casefold() == wanted for stream in data.get("streams") or []):
+        raise ZulipError(
+            f"Channel {args.channel!r} already exists. --folder applies only to a new channel; "
+            "run subscribe without --folder to join it."
+        )
+    return matches[0]
+
+
 def cmd_channels(args, opener=urllib.request.urlopen):
     params = {
         "include_public": "true",
@@ -275,10 +304,13 @@ def cmd_channels(args, opener=urllib.request.urlopen):
     if args.json:
         print(json.dumps(data.get("streams") or [], indent=2, sort_keys=True))
         return
+    folders = {folder["id"]: folder["name"] for folder in channel_folders(args, opener)}
     for stream in sorted(data.get("streams") or [], key=lambda s: s.get("name", "").lower()):
         desc = (stream.get("description") or "").strip()
         suffix = f" — {desc}" if desc else ""
-        print(f"{stream['stream_id']}\t{stream['name']}{suffix}")
+        folder_id = stream.get("folder_id")
+        folder = "-" if folder_id is None else folders.get(folder_id, str(folder_id))
+        print(f"{stream['stream_id']}\t{folder}\t{stream['name']}{suffix}")
 
 
 def cmd_topics(args, opener=urllib.request.urlopen):
@@ -307,6 +339,8 @@ def cmd_subscribe(args, opener=urllib.request.urlopen):
     if args.description is not None:
         spec["description"] = args.description
     params = {"subscriptions": json.dumps([spec])}
+    if args.folder is not None:
+        params["folder_id"] = folder_id_for_new_channel(args, opener)
     if args.principals:
         params["principals"] = json.dumps(args.principals)
     data = api_request(
@@ -446,6 +480,10 @@ def build_parser():
     add_common_args(p_sub)
     p_sub.add_argument("--channel", required=True, help="Channel name.")
     p_sub.add_argument("--description", help="Description when creating a new channel.")
+    p_sub.add_argument(
+        "--folder",
+        help="Channel folder for a new channel. Fails if the channel already exists.",
+    )
     p_sub.add_argument("--principals", type=int, nargs="+", help="Numeric user IDs to subscribe.")
     p_sub.set_defaults(func=cmd_subscribe)
 

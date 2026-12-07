@@ -390,6 +390,76 @@ class ZulipClientTests(unittest.TestCase):
         )
         self.assertIn('data-user-id="7"', out)
 
+    FOLDERS_RESP = {
+        "result": "success",
+        "channel_folders": [{"id": 1, "name": "Workstream"}, {"id": 2, "name": "Main"}],
+    }
+
+    def subscribe_folder_args(self, channel, folder):
+        return ["subscribe", "--config", str(self.cfg), "--channel", channel, "--folder", folder]
+
+    def test_subscribe_folder_creates_channel_in_named_folder(self):
+        _, _, calls = self.run_cmd(
+            self.subscribe_folder_args("ponyc-new-work", "Workstream"),
+            [
+                self.FOLDERS_RESP,
+                {"result": "success", "streams": [{"stream_id": 5, "name": "general"}]},
+                {"result": "success", "subscribed": {"bot@example.test": ["ponyc-new-work"]}, "already_subscribed": {}},
+            ],
+        )
+        self.assertIn("include_archived=true", calls[0].full_url)
+        self.assertEqual(calls[2].get_method(), "POST")
+        body = urllib.parse.parse_qs(calls[2].data.decode("utf-8"))
+        self.assertEqual(body["folder_id"], ["1"])
+        self.assertEqual(json.loads(body["subscriptions"][0]), [{"name": "ponyc-new-work"}])
+
+    def test_subscribe_folder_rejects_unknown_folder_before_posting(self):
+        with self.assertRaises(self.mod.ZulipError) as ctx:
+            self.run_cmd(self.subscribe_folder_args("ponyc-new-work", "Projects"), [self.FOLDERS_RESP])
+        self.assertIn("Main, Workstream", str(ctx.exception))
+        self.assertEqual(len(self.last_calls), 1)
+
+    def test_subscribe_folder_rejects_archived_folder_before_posting(self):
+        folders = {
+            "result": "success",
+            "channel_folders": [
+                {"id": 2, "name": "Main"},
+                {"id": 3, "name": "Projects", "is_archived": True},
+            ],
+        }
+        with self.assertRaises(self.mod.ZulipError) as ctx:
+            self.run_cmd(self.subscribe_folder_args("ponyc-new-work", "Projects"), [folders])
+        self.assertIn("Folders: Main.", str(ctx.exception))
+        self.assertEqual(len(self.last_calls), 1)
+
+    def test_subscribe_folder_rejects_existing_channel_before_posting(self):
+        with self.assertRaises(self.mod.ZulipError) as ctx:
+            self.run_cmd(
+                self.subscribe_folder_args("Glob", "Workstream"),
+                [self.FOLDERS_RESP, {"result": "success", "streams": [{"stream_id": 9, "name": "glob"}]}],
+            )
+        self.assertIn("already exists", str(ctx.exception))
+        self.assertEqual(len(self.last_calls), 2)
+
+    def test_channels_text_output_shows_folder(self):
+        streams = {
+            "result": "success",
+            "streams": [
+                {"stream_id": 3, "name": "sandbox", "description": ""},
+                {"stream_id": 4, "name": "ci", "description": "CI work", "folder_id": 2},
+                {"stream_id": 6, "name": "old-work", "description": "", "folder_id": 7},
+            ],
+        }
+        out, _, _ = self.run_cmd(["channels", "--config", str(self.cfg)], [streams, self.FOLDERS_RESP])
+        self.assertEqual(
+            out.splitlines(),
+            ["4\tMain\tci — CI work", "6\t7\told-work", "3\t-\tsandbox"],
+        )
+
+        out, _, calls = self.run_cmd(["channels", "--config", str(self.cfg), "--json"], [streams])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(json.loads(out)[1]["folder_id"], 2)
+
     def test_error_handling_and_http_error(self):
         with self.assertRaises(self.mod.ZulipError):
             self.run_cmd(
