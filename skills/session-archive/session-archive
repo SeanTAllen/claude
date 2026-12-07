@@ -225,7 +225,7 @@ def earlier_copies(tool, uid, home):
 
 
 def codex_header(home, uid, path=None):
-    # For the copy-link walk: the header of the local rollout of `uid`, with its parent, main session and fork
+    # The header of the local rollout of `uid`, with its parent, main session and fork
     # source IDs checked, or None when this profile has none. Raises when the rollout exists but cannot be read.
     try:
         if path is None:
@@ -498,6 +498,7 @@ def save_copy(remote, repo, scratch, args, available, home):
     # from a snapshot of this machine's version instead of an archived revision.
     uid = args.session
     refuse_inside_copy('codex', home, uid)
+    refuse_fork_source('codex', home, uid)
     unsaved = [copy for copy in read_save_copies(home, uid) if ('codex', copy) not in available]
     if unsaved:
         raise ArchiveError(unsaved_copies_advice(uid, unsaved, lambda copy: save_command(copy, args)))
@@ -527,10 +528,16 @@ def save_copy(remote, repo, scratch, args, available, home):
             print(f"The copy {new} is installed. {then}", flush=True)
 
 
+def current_codex_session(tool, uid):
+    # The Codex session that runs this command, when it is not `uid`, else None.
+    current = os.environ.get('CODEX_THREAD_ID', '').strip() if tool == 'codex' else ''
+    return current if re.fullmatch(native.UUID_PATTERN, current) and current != uid else None
+
+
 def refuse_inside_copy(tool, home, uid):
     # Inside a copy, `uid` can be the original's ID from the copy's history, and saving it would not save the copy.
-    current = os.environ.get('CODEX_THREAD_ID', '').strip() if tool == 'codex' else ''
-    if re.fullmatch(native.UUID_PATTERN, current) and current != uid and uid in copy_lineage(home, current):
+    current = current_codex_session(tool, uid)
+    if current and uid in copy_lineage(home, current):
         target = copy_target(home, current)
         # A .copy-of file that lists its own main session must not block saving that session.
         if target != uid:
@@ -539,9 +546,67 @@ def refuse_inside_copy(tool, home, uid):
                                "that does not come from the copy.")
 
 
+def comes_from_fork_of(home, current, uid):
+    # Whether the Codex session `current` comes from `uid` through a fork. `current` can be a fork, a side chat, a
+    # sub-agent of either, or a copy of either. A header that cannot be read adds no links, so a read error never
+    # makes the result True.
+    headers = {}
+
+    def header(session):
+        if session not in headers:
+            headers[session] = None
+            with contextlib.suppress(ArchiveError, OSError, sqlite3.Error):
+                found = native.root_files('codex', home, session)
+                if found:
+                    headers[session] = native.rollout_header(native.selected_rollout(home, session, found))
+        return headers[session]
+
+    seen, pending = {(current, False)}, [(current, False)]
+    while pending:
+        session, crossed = pending.pop()
+        if crossed and session == uid:
+            return True
+        found = header(session)
+        if found is None:
+            continue
+        try:
+            links = [(parent, crossed) for parent in native.codex_parent_ids(found)]
+            source = native.codex_fork_source(found)
+        except ArchiveError:
+            continue
+        if source:
+            links.append((source, True))
+        for link in links:
+            if link not in seen:
+                seen.add(link)
+                pending.append(link)
+    return False
+
+
+def refuse_fork_source(tool, home, uid):
+    # Inside a fork, `uid` can be the source's ID from the fork's history, and saving it would not save the fork.
+    current = current_codex_session(tool, uid)
+    if not (current and comes_from_fork_of(home, current, uid)):
+        return
+    # Save of `uid` includes its spawn family. A session in it is saved too, whatever its fork links say.
+    with contextlib.suppress(ArchiveError, OSError, sqlite3.Error):
+        if current in native.children(native.db_home('codex', home) / 'state_5.sqlite', 'parent_thread_id',
+                                      'child_thread_id', 'thread_spawn_edges', uid):
+            return
+    try:
+        target = copy_target(home, current)
+    except ArchiveError:
+        return
+    if target != uid:
+        raise ArchiveError(f"This session, {current}, comes from a fork of {uid} or of one of its sub-agents. Saving "
+                           f"{uid} does not save this session. To save this session, run save {target}. To save {uid}, "
+                           f"run save {uid} from a session that does not come from the fork.")
+
+
 def save_locked(remote, repo, scratch, args, available, tool, home):
     uid = args.session
     refuse_inside_copy(tool, home, uid)
+    refuse_fork_source(tool, home, uid)
     if any(i == uid and t != tool for t, i in available):
         raise ArchiveError("The archive already contains this ID under another CLI.")
     prior = available.get((tool, uid))
