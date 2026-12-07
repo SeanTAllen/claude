@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 import native
@@ -102,9 +103,76 @@ def refs(remote, repo=None):
     return result
 
 
+def state_root():
+    return Path.home() / '.local/state/session-archive'
+
+
 def receipt_path(remote, tool, uid):
     key = hashlib.sha256(as_json([remote, str(native.homes()[tool].resolve()), str(native.db_home(tool, native.homes()[tool]).resolve())])).hexdigest()
-    return Path.home() / '.local/state/session-archive' / key / tool / uid
+    return state_root() / key / tool / uid
+
+
+def copy_markers(tool):
+    # The folder of .copy-of files on this machine. Each file is named after one session that restore --as-copy
+    # made. Its first line is the ID of the copy's main session, and the other lines are the IDs of the original
+    # session and its sub-agents. The path has no archive or profile key, because every copy ID is a new
+    # random UUID.
+    return state_root() / 'copies' / tool
+
+
+def copy_marker(tool, uid):
+    return copy_markers(tool) / (uid + '.copy-of')
+
+
+def write_copy_markers(tool, copy_of, new):
+    for copy in copy_of:
+        write_lines(copy_marker(tool, copy), [new, *sorted(copy_of.values())])
+
+
+def remove_copy_markers(tool, copy_of):
+    for copy in copy_of:
+        with contextlib.suppress(OSError):
+            copy_marker(tool, copy).unlink()
+
+
+def read_copy_marker(path):
+    # The copy's main session and the sessions it comes from, or (None, []) for a missing or damaged file.
+    try:
+        lines = path.read_text(encoding='ascii').split()
+    except (OSError, UnicodeDecodeError):
+        return None, []
+    if len(lines) < 2 or not all(re.fullmatch(native.UUID_PATTERN, line) for line in lines):
+        return None, []
+    return lines[0], lines[1:]
+
+
+def earlier_copies(tool, uid, home):
+    # The main sessions, installed in this profile, of copies that this machine already made from `uid`.
+    found = set()
+    with contextlib.suppress(OSError):
+        for marker in copy_markers(tool).glob('*.copy-of'):
+            main, originals = read_copy_marker(marker)
+            if main and uid in originals and native.root_files(tool, home, main):
+                found.add(main)
+    return sorted(found)
+
+
+def copy_origin(tool, uid):
+    # Returns the main session of the copy that `uid` belongs to (None if `uid` is not part of a copy) and
+    # every session that the copy comes from, through copies of copies.
+    root, found, pending = None, set(), [uid]
+    while pending:
+        current = pending.pop()
+        main, originals = read_copy_marker(copy_marker(tool, current))
+        if main is None:
+            continue
+        if current == uid:
+            root = main
+        for line in originals:
+            if line not in found:
+                found.add(line)
+                pending.append(line)
+    return root, found
 
 
 @contextlib.contextmanager
@@ -144,9 +212,13 @@ def read_receipt(path):
 
 
 def write_receipt(path, revisions):
+    write_lines(path, sorted(revisions))
+
+
+def write_lines(path, lines):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
-        stream.write('\n'.join(sorted(revisions)))
+        stream.write('\n'.join(lines))
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(stream.name, path)
@@ -289,6 +361,14 @@ def save(remote, repo, scratch, args, available):
 
 def save_locked(remote, repo, scratch, args, available, tool, home):
     uid = args.session
+    current = os.environ.get('CODEX_THREAD_ID', '').strip() if tool == 'codex' else ''
+    if re.fullmatch(native.UUID_PATTERN, current) and current != uid:
+        root, originals = copy_origin(tool, current)
+        if uid in originals:
+            where = "is a copy that this machine made" if root == current else \
+                f"is part of {root}, a copy that this machine made"
+            raise ArchiveError(f"This session, {current}, {where}. {root} comes from a session that includes {uid}. "
+                               f"To save the copy, run save {root}. To save {uid}, run save {uid} outside the copy.")
     if any(i == uid and t != tool for t, i in available):
         raise ArchiveError("The archive already contains this ID under another CLI.")
     prior = available.get((tool, uid))
@@ -312,10 +392,12 @@ def save_locked(remote, repo, scratch, args, available, tool, home):
             return
         if prior not in read_receipt(receipt) and not (
                 tool == 'claude' and descends(home, uid, archived_transcript(repo, scratch, uid))):
-            hint = ("restore it. Restore moves this machine's copy of the session to a backup, including work that "
-                    "is not in the archive." if tool == 'claude' else f"restore it into a fresh profile. {FRESH_PROFILE[tool]}")
+            hint = ("To continue from the archived revision, restore it. Restore moves this machine's version of "
+                    "the session to a backup, including work that is not in the archive." if tool == 'claude' else
+                    f"Save cannot add this machine's changes to {uid} in the archive. To continue from the archived "
+                    f"revision, restore it into a fresh profile. {restore_hint(tool, uid)}")
             raise ArchiveError(f"The latest archived revision of {uid} is one that this machine did not save or "
-                               f"restore. Save did not change the archive. To continue from it, {hint}")
+                               f"restore. Save did not change the archive. {hint}")
         parents = ['-p', prior]
     commit = git(repo, '-c', 'user.name=Session Archive', '-c', 'user.email=session-archive@localhost',
                  'commit-tree', tree, *parents, '-m', f'Save {tool} {uid}').decode().strip()
@@ -454,7 +536,9 @@ def same_native_file(tool, home, name, path, source, scratch):
 
 def shell_command(cmd, windows):
     if windows:
-        return '& ' + ' '.join("'" + arg.replace("'", "''") + "'" for arg in cmd)
+        # PowerShell treats U+2018 to U+201B as single quotes too. Doubling each one keeps the argument literal.
+        # native.shell_safe states what this quoting cannot keep intact.
+        return '& ' + ' '.join("'" + re.sub("(['\u2018-\u201b])", r'\1\1', arg) + "'" for arg in cmd)
     return shlex.join(cmd)
 
 
@@ -476,6 +560,8 @@ def publish(path, source):
         temp.unlink()
 
 
+TOOL_NAMES = {'claude': 'Claude Code', 'codex': 'Codex', 'agy': 'Antigravity'}
+
 # How to set up a fresh profile for each CLI, for refusals that send the user there.
 FRESH_PROFILE = {
     'claude': "For that, set CLAUDE_CONFIG_DIR to an empty folder and sign in to Claude Code with it. Run restore, "
@@ -488,17 +574,34 @@ FRESH_PROFILE = {
 }
 
 
-def restore(remote, repo, scratch, uid, available):
+# For --as-copy refusals where a fresh profile still works.
+COPY_FALLBACK = f"Restore into a fresh profile instead. {FRESH_PROFILE['codex']}"
+
+
+def restore_hint(tool, uid):
+    if tool != 'codex':
+        return FRESH_PROFILE[tool]
+    return (f"{FRESH_PROFILE[tool]} Instead of a fresh profile, you can run restore {uid} --as-copy to install "
+            "the archived revision as a new session in this profile.")
+
+
+def restore(remote, repo, scratch, uid, available, as_copy):
     tools = [tool for tool, member in available if member == uid]
     if len(tools) != 1:
         raise ArchiveError(f"Found {len(tools)} archived sessions for {uid}. Expected exactly one.")
     tool = tools[0]
+    if as_copy and tool != 'codex':
+        raise ArchiveError(f"--as-copy supports only Codex sessions, and {uid} is from {TOOL_NAMES[tool]}.")
     home = native.homes()[tool]
-    receipt = receipt_path(remote, tool, uid)
     with profile_lock(home):
         git(repo, 'fetch', '--quiet', '--depth=1', '--', 'archive', PREFIX + tool + '/' + uid)
         commit = git(repo, 'rev-parse', 'FETCH_HEAD').decode().strip()
         manifest, staged = extract(repo, scratch, tool, uid)
+        native.resume_args(tool, uid, manifest['model'], manifest['effort'])
+        if as_copy:
+            restore_copy(tool, uid, home, manifest, staged, scratch, commit)
+            return
+        receipt = receipt_path(remote, tool, uid)
         install_snapshot(tool, uid, home, manifest, staged, scratch, commit, read_receipt(receipt))
         try:
             write_receipt(receipt, {commit})
@@ -506,11 +609,154 @@ def restore(remote, repo, scratch, uid, available):
             raise ArchiveError(f"Restored {tool} {uid} at {commit}. Restore could not record this revision on this "
                                f"machine: {exc}. Run restore again before you resume the session.") from exc
     print(f"Restored {tool} {uid} at {commit}. Source CLI: {manifest['version']!r}")
+    print_resume(tool, manifest)
+
+
+def print_resume(tool, manifest, prompt=None, cwd_label='Source working directory'):
     if manifest['cwd']:
-        print(f"Source working directory: {manifest['cwd']!r}")
+        print(f"{cwd_label}: {manifest['cwd']!r}")
     if os.name == 'nt':
         print('Run in PowerShell:')
-    print(shell_command(native.resume_args(tool, uid, manifest['model'], manifest['effort']), os.name == 'nt'))
+    args = native.resume_args(tool, manifest['id'], manifest['model'], manifest['effort'])
+    print(shell_command(args + ([prompt] if prompt else []), os.name == 'nt'))
+
+
+def restore_copy(tool, uid, home, manifest, staged, scratch, commit):
+    copy_manifest, copy_files, copy_of = codex_copy(manifest, staged, Path(tempfile.mkdtemp(dir=scratch)))
+    new = copy_manifest['id']
+    earlier = earlier_copies(tool, uid, home)
+    if earlier:
+        print(f"Copies of {uid} that this machine already made in this profile: {', '.join(earlier)}. This run "
+              "makes another copy.")
+    print(f"Installing a copy of {tool} {uid} as {new}.", flush=True)
+    # The .copy-of files go first, so that an installed copy always has them.
+    try:
+        write_copy_markers(tool, copy_of, new)
+    except OSError as exc:
+        remove_copy_markers(tool, copy_of)
+        raise ArchiveError(f"Restore could not record on this machine that {new} is a copy of {uid}: {exc}. "
+                           "Restore did not install anything.") from exc
+    try:
+        install_files(tool, new, home, copy_manifest, copy_files, scratch, FRESH_PROFILE[tool])
+    except BaseException:
+        remove_copy_markers(tool, copy_of)
+        raise
+    print(f"Restored {tool} {uid} at {commit} as a new session {new}. Source CLI: {manifest['version']!r}")
+    print(f"The copy's history can still mention {uid} in text. The history can name the Zulip bot profile, "
+          "agent-roster topic, reservations, restart command, working checkout, branch, and pull request of "
+          f"{uid}. These belong to {uid}. In Codex's session list, the copy is the most recent session and looks "
+          f"like the original, so resume {uid} by its ID.")
+    if any(native.codex_archived(name) and native.primary_id('codex', name) == new for name in copy_files):
+        print(f"The original was archived in Codex, so the copy is archived too. Run codex unarchive {new} before "
+              "the command below.")
+    print("Start the copy the first time with the command below, in another checkout, such as a new git "
+          "worktree. Add -C <another checkout> to the command, or run the command from another checkout and choose "
+          "\"Use current directory\" when Codex asks. The command's last argument is the copy's first message, "
+          f"with rules that tell the copy to stay away from {uid}.")
+    cwd = copy_manifest['cwd']
+    if cwd and native.shell_safe(cwd, os.name == 'nt'):
+        checkout = (f"{cwd} is the working directory of {uid}. Do not change files in {cwd} unless they are in your "
+                    "own checkout.")
+    else:
+        checkout = f"Do not change files in the checkout of {uid}."
+    # The bot profile, agent-roster topic, and reservations are terms from skills/zulip/SKILL.md. If that file
+    # renames them, the copy cannot match these rules to the original's Zulip state.
+    prompt = (f"This session is a copy of Codex session {uid}. Use your own CODEX_THREAD_ID, not an ID from this "
+              "history. Use your CODEX_THREAD_ID to save this session, to enroll your own Zulip bot, and to make "
+              f"your restart command. Do not use the Zulip bot profile, agent-roster topic, or reservations of "
+              f"{uid}. {checkout} Work only in your own checkout. Work on a new branch. Ask Sean before you push to "
+              "a branch or pull request that this history names. Do not use agent tools to resume, message, wait "
+              f"on, or close {uid} or any other session ID from this history. Wait for Sean before you continue any "
+              "task.")
+    print_resume(tool, copy_manifest, prompt, 'Original checkout')
+
+
+def codex_copy(manifest, staged, scratch):
+    # Gives the archived session, its sub-agents, and their context windows new IDs, so that the copy and
+    # the original can be in the same profile.
+    members = set(manifest['members'])
+    ids = {member: str(uuid.uuid4()) for member in sorted(members)}
+    rollouts = {}
+    # The requested session first, so that a refusal about it comes before one about its sub-agents.
+    for name, path in sorted(staged.items(), key=lambda item: native.primary_id('codex', item[0]) != manifest['id']):
+        if not native.codex_copyable(name):
+            raise ArchiveError(f"--as-copy cannot copy {name}. It copies only rollouts and generated images.")
+        thread = native.primary_id('codex', name)
+        if thread is None:
+            continue
+        # Keep the archived file name, without .zst, so that error messages name the archived rollout.
+        plain = scratch / str(len(rollouts)) / name.rpartition('/')[2].removesuffix('.zst')
+        plain.parent.mkdir()
+        try:
+            native.decompress_rollout(path, name, plain)
+            header = native.rollout_header(plain)
+            if native.codex_thread_id(header) != thread:
+                raise ArchiveError(f"Its header has the ID {native.codex_thread_id(header)!r}, not {thread}.")
+            if native.codex_history_base(header) is not None:
+                raise ArchiveError("Its history starts in another rollout.")
+            outside = native.codex_parent_ids(header) - members
+            side_chat = native.codex_side_chat(header)
+            older = False
+            with plain.open('rb') as lines:
+                for line in lines:
+                    try:
+                        record = json.loads(line)
+                    except (ValueError, RecursionError):
+                        # A line that is not valid JSON, such as one that a crash cut short, gives no window
+                        # IDs. --as-copy still replaces the IDs in it.
+                        continue
+                    if isinstance(record, dict):
+                        older = older or native.codex_older_agent_call(record)
+                        for window in native.codex_window_ids(record):
+                            ids.setdefault(window, str(uuid.uuid4()))
+        except ArchiveError as exc:
+            raise ArchiveError(f"--as-copy cannot copy the archived rollout {name}. {exc}") from exc
+        if side_chat:
+            source = native.codex_fork_source(header)
+            of = f" of the Codex session {source}" if source else ""
+            raise ArchiveError(f"{thread} is a side chat{of}. --as-copy cannot copy a side chat. {COPY_FALLBACK}")
+        if outside and thread == manifest['id']:
+            root = native.codex_root_id(header)
+            root = root if root in outside else min(outside)
+            raise ArchiveError(f"{thread} is a sub-agent of the Codex session {root}. --as-copy copies only a whole "
+                               f"session. On the machine that saved {thread}, save {root}. Then restore {root} here "
+                               "with --as-copy.")
+        if outside:
+            raise ArchiveError(f"The archived session {manifest['id']} has the sub-agent {thread}, whose header names "
+                               f"a parent outside the archive. --as-copy cannot copy the session. {COPY_FALLBACK}")
+        if older or (thread != manifest['id'] and native.codex_unsupported_sub_agent(header)):
+            raise ArchiveError(f"The archived session {manifest['id']} has sub-agents or tool calls from a Codex "
+                               "multi-agent version other than v2. --as-copy copies only sessions whose sub-agents "
+                               f"and tool calls use multi-agent v2. {COPY_FALLBACK}")
+        rollouts[name] = plain
+    new_members = {ids[member] for member in members}
+    copied = {}
+    for name, path in staged.items():
+        new_name = native.codex_copy_name(name, ids)
+        if name in rollouts:
+            target = scratch / f'copy-{len(copied)}'
+            with rollouts[name].open('rb') as source, target.open('xb') as output:
+                for line in source:
+                    line = native.rewrite_codex_ids(line, ids, members)
+                    if native.codex_old_ids(line, ids):
+                        raise ArchiveError(f"--as-copy cannot copy the archived rollout {name}. It has an ID from "
+                                           f"the original in a form that --as-copy cannot replace. {COPY_FALLBACK}")
+                    output.write(line)
+            path = target
+        copied[new_name] = path
+    if not isinstance(manifest['rows'], dict):
+        raise ArchiveError("Unsupported native index in archive.")
+    rows = {}
+    for table, table_rows in manifest['rows'].items():
+        if not isinstance(table_rows, list) or not all(isinstance(row, dict) for row in table_rows):
+            raise ArchiveError("Unsupported native index in archive.")
+        if table in native.CODEX_COPY_DROPPED_TABLES:
+            continue
+        rows[table] = [{key: ids.get(value, value) if isinstance(value, str) else value
+                        for key, value in row.items()} for row in table_rows]
+    copy = {key: value for key, value in manifest.items() if key != 'files'}
+    copy.update(id=ids[manifest['id']], members=sorted(new_members), rows=rows)
+    return copy, copied, {ids[member]: member for member in members}
 
 
 def staged_name(home, name, staged):
@@ -525,7 +771,6 @@ def staged_name(home, name, staged):
 
 
 def install_snapshot(tool, uid, home, manifest, staged, scratch, revision, held):
-    native.resume_args(tool, uid, manifest['model'], manifest['effort'])
     if tool == 'claude':
         entries, files = native.claude_files(home, uid, manifest['project'])
         matches = {name: staged_name(home, name, staged) for name in files}
@@ -551,7 +796,14 @@ def install_snapshot(tool, uid, home, manifest, staged, scratch, revision, held)
                                    "the process it names has ended.")
             replace_local(tool, uid, home, manifest, staged, scratch, entries)
             return
-    install_files(tool, uid, home, manifest, staged, scratch)
+    try:
+        install_files(tool, uid, home, manifest, staged, scratch, restore_hint(tool, uid))
+    except native.LocalDiffers as exc:
+        # As for Claude Code: only a session that this machine still has can be saved.
+        if revision in held and native.root_files(tool, home, uid):
+            raise ArchiveError(f"This machine changed session {uid} after revision {revision[:12]}. Save it instead, "
+                               f"or restore into a fresh profile. {FRESH_PROFILE[tool]}") from exc
+        raise
 
 
 def replace_local(tool, uid, home, manifest, staged, scratch, entries):
@@ -559,7 +811,7 @@ def replace_local(tool, uid, home, manifest, staged, scratch, entries):
     native.check_path(root)
     root.mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%dT%H%M%SZ-', time.gmtime()), dir=root))
-    print(f"Moving the previous local copy of session {uid} to {folder}.", flush=True)
+    print(f"Moving the previous local version of session {uid} to {folder}.", flush=True)
     moved = []
     try:
         for entry in entries:
@@ -567,7 +819,7 @@ def replace_local(tool, uid, home, manifest, staged, scratch, entries):
             target.parent.mkdir(parents=True, exist_ok=True)
             moved.append((entry, target))
             os.replace(entry, target)
-        install_files(tool, uid, home, manifest, staged, scratch)
+        install_files(tool, uid, home, manifest, staged, scratch, FRESH_PROFILE[tool])
     except BaseException as exc:
         stranded = []
         for entry, target in reversed(moved):
@@ -578,7 +830,7 @@ def replace_local(tool, uid, home, manifest, staged, scratch, entries):
                     remove_empty_folders(entry)
                 # Moving back never overwrites data written after the move. os.replace of a folder fails
                 # when the folder exists with content, and os.link fails when the file exists. In both
-                # cases the new data stays and the old copy stays in the backup. os.replace would
+                # cases the new data stays and the old version stays in the backup. os.replace would
                 # overwrite a file, so each file goes back by os.link and unlink.
                 if target.is_dir():
                     os.replace(target, entry)
@@ -592,10 +844,10 @@ def replace_local(tool, uid, home, manifest, staged, scratch, entries):
             with contextlib.suppress(OSError):
                 root.rmdir()
             if isinstance(exc, Exception):
-                raise ArchiveError(f"Restore failed: {str(exc).rstrip('.')}. The previous local copy is back in "
+                raise ArchiveError(f"Restore failed: {str(exc).rstrip('.')}. The previous local version is back in "
                                    "place.") from exc
             raise
-        message = f"Some files of the previous local copy are still in {folder}."
+        message = f"Some files of the previous local version are still in {folder}."
         if not isinstance(exc, Exception):
             print(message, file=sys.stderr)
             raise
@@ -610,7 +862,7 @@ def remove_empty_folders(path):
         path.rmdir()
 
 
-def install_files(tool, uid, home, manifest, staged, scratch):
+def install_files(tool, uid, home, manifest, staged, scratch, hint):
     members = set(manifest['members'])
     primary_names = {native.primary_id(tool, name): name for name in staged if native.primary_id(tool, name)}
     primary_paths = {home / name for name in primary_names.values()}
@@ -623,21 +875,21 @@ def install_files(tool, uid, home, manifest, staged, scratch):
             if tool == 'codex':
                 local_primary[primary_names[member]] = native.selected_rollout(home, member, local_paths)
             elif any(staged_name(home, path.relative_to(home).as_posix(), staged) is None for path in local_paths):
-                raise ArchiveError(f"A local {tool} session already uses {member} at another path. Restore into a "
-                                   f"fresh profile. {FRESH_PROFILE[tool]}")
+                raise native.LocalDiffers(f"A local {tool} session already uses {member} at another path. Restore "
+                                          f"into a fresh profile. {hint}")
     for member in local_members:
         existing_members, existing_files = native.discover(tool, home, member)
         extra = {key for key in existing_files
                  if staged_name(home, key, staged) is None and not native.primary_id(tool, key)}
         if set(existing_members) - members or extra:
-            raise ArchiveError("The local session has additional histories or artifacts. Restore into a fresh profile. "
-                               f"{FRESH_PROFILE[tool]}")
+            raise native.LocalDiffers("The local session has additional histories or artifacts. Restore into a fresh "
+                                      f"profile. {hint}")
     if local_members:
         local_rows = native.scoped_rows(tool, home, members)
         for table, rows in local_rows.items():
             if any(row not in manifest['rows'].get(table, []) for row in rows):
-                raise ArchiveError(f"Local {table} data differs from the archive. Restore into a fresh profile. "
-                                   f"{FRESH_PROFILE[tool]}")
+                raise native.LocalDiffers(f"Local {table} data differs from the archive. Restore into a fresh "
+                                          f"profile. {hint}")
     new = []
     for name, source in staged.items():
         path = local_primary.get(name, home / name)
@@ -646,8 +898,8 @@ def install_files(tool, uid, home, manifest, staged, scratch):
             raise ArchiveError(f"Close the local Antigravity session before restoring {uid}.")
         if path.exists():
             if not path.is_file() or not same_native_file(tool, home, name, path, source, scratch):
-                raise ArchiveError(f"Local session data differs at {path}. Restore into a fresh profile to keep both "
-                                   f"copies. {FRESH_PROFILE[tool]}")
+                raise native.LocalDiffers(f"Local session data differs at {path}. Restore into a fresh profile to keep "
+                                          f"both versions. {hint}")
         else:
             new.append((path, source))
     created = []
@@ -656,10 +908,12 @@ def install_files(tool, uid, home, manifest, staged, scratch):
             for path, source in sorted(new, key=lambda entry: entry[0] in primary_paths):
                 publish(path, source)
                 created.append((path, source))
-    except BaseException:
+    except BaseException as exc:
         for path, source in reversed(created):
             if path.is_file() and identical(path, source):
                 path.unlink()
+        if isinstance(exc, native.LocalConflict):
+            raise native.LocalDiffers(f"{exc} Restore into a fresh profile. {hint}") from exc
         raise
 
 
@@ -671,7 +925,10 @@ def main():
     saver.add_argument('session', type=native.session_id)
     saver.add_argument('--model', help='model selected in the source session')
     saver.add_argument('--effort', help='reasoning effort selected in the source session')
-    actions.add_parser('restore').add_argument('session', type=native.session_id)
+    restorer = actions.add_parser('restore')
+    restorer.add_argument('session', type=native.session_id)
+    restorer.add_argument('--as-copy', action='store_true',
+                          help='install the archived revision as a new Codex session with new IDs')
     actions.add_parser('list')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='session-archive-') as temp:
@@ -687,7 +944,7 @@ def main():
         if args.action == 'save':
             save(remote, repo, scratch, args, available)
         else:
-            restore(remote, repo, scratch, args.session, available)
+            restore(remote, repo, scratch, args.session, available, args.as_copy)
 
 
 if __name__ == '__main__':
