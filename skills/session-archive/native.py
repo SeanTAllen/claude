@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -89,12 +90,18 @@ def primary_id(tool, name):
     return None
 
 
+def require_zstd():
+    if shutil.which('zstd') is None:
+        raise ArchiveError("Codex compressed rollouts need zstd on this machine. Install zstd and try again.")
+
+
 @contextlib.contextmanager
 def rollout_stream(path):
     if path.suffix != '.zst':
         with path.open('rb') as stream:
             yield stream
         return
+    require_zstd()
     with subprocess.Popen(['zstd', '-dcq', '--', str(path)], stdout=subprocess.PIPE) as proc:
         try:
             yield proc.stdout
@@ -165,22 +172,29 @@ def claude_side_folders(home, uid):
     return [home / folder / uid for folder in CLAUDE_SIDE_FOLDERS]
 
 
-def claude_files(home, uid, project):
-    # Returns the top-level local entries of session uid, for an archived copy in project, and the
-    # files under them: each transcript of uid in any project, each transcript's folder,
-    # projects/<project>/<uid> and the side folders. Unlike discover(), it allows any number of
-    # transcripts, including none. On a case-insensitive filesystem two candidate paths can name one
-    # folder, so each folder is listed once.
-    if len(safe_relative(f'projects/{project}/{uid}')) != 3:
+def claude_transcript_name(project, uid):
+    name = f'projects/{project}/{uid}.jsonl'
+    if len(safe_relative(name)) != 3:
         raise ArchiveError("Invalid archive member path.")
+    return name
+
+
+def claude_files(home, uid, project):
+    # Returns the top-level local entries of session uid and the files under them. The entries are
+    # each transcript of uid in any project, each transcript's folder, the session folder in the
+    # archived copy's project, and the side folders. Unlike discover(), it allows any number of
+    # transcripts, including none.
     transcripts = root_files('claude', home, uid)
     candidates = {*transcripts, *(path.with_suffix('') for path in transcripts),
-                  home / 'projects' / project / uid, *claude_side_folders(home, uid)}
-    entries, seen = [], set()
+                  home / claude_transcript_name(project, uid).removesuffix('.jsonl'),
+                  *claude_side_folders(home, uid)}
+    entries, seen = [], {}
     for path in sorted(path for path in candidates if os.path.lexists(path)):
+        # On a case-insensitive filesystem two candidates can name one folder. List it once.
         info = path.lstat()
-        if (info.st_dev, info.st_ino) not in seen:
-            seen.add((info.st_dev, info.st_ino))
+        same = seen.get((info.st_dev, info.st_ino))
+        if same is None or str(same).casefold() != str(path).casefold():
+            seen[(info.st_dev, info.st_ino)] = path
             entries.append(path)
     files = {}
     for entry in entries:
@@ -203,28 +217,37 @@ def claude_open_records(home, uid):
             # as open while that process runs.
             pid = int(path.stem) if path.stem.isascii() and path.stem.isdigit() else 0
             if valid_pid(pid) and process_running(pid, None):
-                found.append((path, f'the record cannot be read while process {pid} runs'))
+                found.append((path, f'the record cannot be read and process {pid} is running'))
             continue
         if entry is None or entry.get('sessionId') != uid:
             continue
         pid, started, record_domain = entry.get('pid'), entry.get('procStart'), entry.get('pidDomain')
         if not valid_pid(pid):
             found.append((path, 'the record has no valid process ID'))
-        elif domain is not None and record_domain not in (None, domain):
-            # This process cannot see a process in another PID namespace. One that started before
-            # this system booted cannot be running.
+        elif other_namespace(domain, record_domain):
+            # The record's PID is a number in another PID namespace, so it cannot be looked up
+            # here. A process that started before this system booted cannot be running.
             started_at = entry.get('startedAt')
-            same_machine = isinstance(record_domain, str) and record_domain.split(':')[:2] == domain.split(':')[:2]
+            same_machine = domain is not None and record_domain.split(':')[:2] == domain.split(':')[:2]
             if not (same_machine and booted is not None and isinstance(started_at, (int, float))
                     and not isinstance(started_at, bool) and started_at / 1000 < booted):
-                found.append((path, f'process {pid} runs in another PID namespace and cannot be checked from here'))
+                found.append((path, f'process {pid} belongs to another PID namespace and cannot be checked from here'))
         elif process_running(pid, started if isinstance(started, str) else None):
             found.append((path, f'process {pid} is running'))
     return found
 
 
+def other_namespace(domain, record_domain):
+    if not isinstance(record_domain, str):
+        return False
+    if domain is not None:
+        return record_domain != domain
+    # This system is not Linux. Claude Code writes a pidDomain with a machine ID and a PID namespace
+    # only on Linux, so such a record comes from a Linux container or WSL.
+    return record_domain.startswith('linux:') and record_domain.count(':') >= 2
+
+
 def valid_pid(pid):
-    # A value outside 1..2**31-1 cannot name a process, so the record cannot be checked.
     return type(pid) is int and 0 < pid < 2**31
 
 
@@ -241,10 +264,16 @@ def boot_time():
 UNREADABLE = object()
 
 
+RECORD_LIMIT = 64 * 1024
+
+
 def read_record(path):
     # Claude Code rewrites a record in place on each status change, so a read can see a partial file.
     for attempt in range(2):
         try:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > RECORD_LIMIT:
+                return UNREADABLE
             entry = json.loads(path.read_text(encoding='utf-8'))
             return entry if isinstance(entry, dict) else None
         except FileNotFoundError:
@@ -388,6 +417,7 @@ def discover(tool, home, uid):
         file_stamp(path)
         if tool == 'codex':
             if path.suffix == '.zst':
+                require_zstd()
                 subprocess.run(['zstd', '-tq', '--', str(path)], check=True)
             header = rollout_header(path)
             if header['payload'].get('id') != member:
