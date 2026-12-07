@@ -183,7 +183,7 @@ class SessionArchiveTest(unittest.TestCase):
         with transcript.open('a') as stream:
             stream.write('{"tail": "a"}\n')
         before = transcript.read_bytes()
-        with self.assertRaisesRegex(native.ArchiveError, 'changed .* after revision'):
+        with self.assertRaisesRegex(native.ArchiveError, 'changed .* after revision.*CLAUDE_CONFIG_DIR'):
             self.command('restore', UID)
         self.assertEqual(transcript.read_bytes(), before)
         self.assertEqual(self.backups(self.a), [])
@@ -429,7 +429,7 @@ class SessionArchiveTest(unittest.TestCase):
         extra = self.b / '.codex/generated_images' / UID / 'local.png'
         extra.parent.mkdir(parents=True)
         extra.write_bytes(b'local only')
-        with self.assertRaisesRegex(native.ArchiveError, 'additional'):
+        with self.assertRaisesRegex(native.ArchiveError, 'additional.*fresh profile.*CODEX_HOME'):
             self.command('restore', UID)
         self.assertEqual(extra.read_bytes(), b'local only')
         self.assertFalse((self.b / '.codex/session-archive-backups').exists())
@@ -499,7 +499,7 @@ class SessionArchiveTest(unittest.TestCase):
         other.write_bytes(transcript.read_bytes())
         for receipt in (self.a / '.local/state/session-archive').rglob(UID):
             receipt.unlink()
-        with self.assertRaisesRegex(native.ArchiveError, 'more than one transcript.*fresh profile'):
+        with self.assertRaisesRegex(native.ArchiveError, 'more than one transcript.*fresh profile.*CLAUDE_CONFIG_DIR'):
             self.command('restore', UID)
         self.assertEqual(self.backups(self.a), [])
 
@@ -1146,12 +1146,12 @@ class SessionArchiveTest(unittest.TestCase):
         restored, = target.rglob(f'rollout-*-{UID}.jsonl')
         with restored.open('a') as stream:
             stream.write(json.dumps({'type': 'turn_context', 'payload': {'model': 'test-model', 'effort': 'high'}}) + '\n')
-        with self.assertRaisesRegex(native.ArchiveError, 'differs'):
+        with self.assertRaisesRegex(native.ArchiveError, 'differs.*CODEX_HOME'):
             self.command('restore', UID)
         self.assertFalse((target / 'session-archive-backups').exists())
         self.command('save', UID)
         self.at(self.a)
-        with self.assertRaisesRegex(native.ArchiveError, 'restore it into a fresh profile'):
+        with self.assertRaisesRegex(native.ArchiveError, 'restore it into a fresh profile.*CODEX_HOME.*codex login'):
             self.command('save', UID)
 
     def test_agy_live_wal_and_model_override(self):
@@ -1179,7 +1179,7 @@ class SessionArchiveTest(unittest.TestCase):
             self.assertEqual(dest.execute('select marker from steps').fetchone(), ('saved from WAL',))
         with (self.b / transcript.relative_to(self.a)).open('a') as stream:
             stream.write('{"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high"}\n')
-        with self.assertRaisesRegex(native.ArchiveError, 'differs'):
+        with self.assertRaisesRegex(native.ArchiveError, 'differs.*different OS user'):
             self.command('restore', UID)
         self.assertFalse((self.b / root.relative_to(self.a) / 'session-archive-backups').exists())
 

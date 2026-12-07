@@ -313,9 +313,9 @@ def save_locked(remote, repo, scratch, args, available, tool, home):
         if prior not in read_receipt(receipt) and not (
                 tool == 'claude' and descends(home, uid, archived_transcript(repo, scratch, uid))):
             hint = ("restore it. Restore moves this machine's copy of the session to a backup, including work that "
-                    "is not in the archive" if tool == 'claude' else 'restore it into a fresh profile')
+                    "is not in the archive." if tool == 'claude' else f"restore it into a fresh profile. {FRESH_PROFILE[tool]}")
             raise ArchiveError(f"The latest archived revision of {uid} is one that this machine did not save or "
-                               f"restore. Save did not change the archive. To continue from it, {hint}.")
+                               f"restore. Save did not change the archive. To continue from it, {hint}")
         parents = ['-p', prior]
     commit = git(repo, '-c', 'user.name=Session Archive', '-c', 'user.email=session-archive@localhost',
                  'commit-tree', tree, *parents, '-m', f'Save {tool} {uid}').decode().strip()
@@ -476,6 +476,18 @@ def publish(path, source):
         temp.unlink()
 
 
+# How to set up a fresh profile for each CLI, for refusals that send the user there.
+FRESH_PROFILE = {
+    'claude': "For that, set CLAUDE_CONFIG_DIR to an empty folder and sign in to Claude Code with it. Run restore, "
+              "resume, and save with the same CLAUDE_CONFIG_DIR.",
+    'codex': "For that, set CODEX_HOME to an empty folder and sign in with codex login. If you use a separate "
+             "SQLite home (CODEX_SQLITE_HOME or sqlite_home in config.toml), give it an empty folder too. Run "
+             "restore, resume, and save with the same settings.",
+    'agy': "Antigravity keeps its data under your home folder, so a fresh profile needs a different OS user. Log in "
+           "to this computer as that user, sign in to Antigravity, and run restore, resume, and save there.",
+}
+
+
 def restore(remote, repo, scratch, uid, available):
     tools = [tool for tool, member in available if member == uid]
     if len(tools) != 1:
@@ -522,10 +534,10 @@ def install_snapshot(tool, uid, home, manifest, staged, scratch, revision, held)
             transcripts = native.root_files('claude', home, uid)
             if len(transcripts) > 1:
                 raise ArchiveError(f"This machine has more than one transcript of session {uid}: "
-                                   f"{', '.join(map(str, transcripts))}. Restore into a fresh profile.")
+                                   f"{', '.join(map(str, transcripts))}. Restore into a fresh profile. {FRESH_PROFILE[tool]}")
             if transcripts and (revision in held or descends(home, uid, archived)):
                 raise ArchiveError(f"This machine changed session {uid} after revision {revision[:12]}. "
-                                   "Save it instead, or restore into a fresh profile.")
+                                   f"Save it instead, or restore into a fresh profile. {FRESH_PROFILE[tool]}")
             if os.environ.get('CLAUDE_CODE_SESSION_ID', '').strip().lower() == uid:
                 raise ArchiveError(f"CLAUDE_CODE_SESSION_ID is {uid}. Run restore outside that session. "
                                    "Restore would replace the session's files.")
@@ -611,18 +623,21 @@ def install_files(tool, uid, home, manifest, staged, scratch):
             if tool == 'codex':
                 local_primary[primary_names[member]] = native.selected_rollout(home, member, local_paths)
             elif any(staged_name(home, path.relative_to(home).as_posix(), staged) is None for path in local_paths):
-                raise ArchiveError(f"A local {tool} session already uses {member} at another path.")
+                raise ArchiveError(f"A local {tool} session already uses {member} at another path. Restore into a "
+                                   f"fresh profile. {FRESH_PROFILE[tool]}")
     for member in local_members:
         existing_members, existing_files = native.discover(tool, home, member)
         extra = {key for key in existing_files
                  if staged_name(home, key, staged) is None and not native.primary_id(tool, key)}
         if set(existing_members) - members or extra:
-            raise ArchiveError("The local session has additional histories or artifacts. Restore into a fresh profile.")
+            raise ArchiveError("The local session has additional histories or artifacts. Restore into a fresh profile. "
+                               f"{FRESH_PROFILE[tool]}")
     if local_members:
         local_rows = native.scoped_rows(tool, home, members)
         for table, rows in local_rows.items():
             if any(row not in manifest['rows'].get(table, []) for row in rows):
-                raise ArchiveError(f"Local {table} data differs from the archive.")
+                raise ArchiveError(f"Local {table} data differs from the archive. Restore into a fresh profile. "
+                                   f"{FRESH_PROFILE[tool]}")
     new = []
     for name, source in staged.items():
         path = local_primary.get(name, home / name)
@@ -631,7 +646,8 @@ def install_files(tool, uid, home, manifest, staged, scratch):
             raise ArchiveError(f"Close the local Antigravity session before restoring {uid}.")
         if path.exists():
             if not path.is_file() or not same_native_file(tool, home, name, path, source, scratch):
-                raise ArchiveError(f"Local session data differs at {path}. Restore into a fresh profile to preserve both copies.")
+                raise ArchiveError(f"Local session data differs at {path}. Restore into a fresh profile to keep both "
+                                   f"copies. {FRESH_PROFILE[tool]}")
         else:
             new.append((path, source))
     created = []
