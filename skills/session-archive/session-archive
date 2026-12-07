@@ -629,11 +629,13 @@ def same_native_file(tool, home, name, path, source, scratch):
 
 
 def shell_command(cmd, windows):
+    # native.shell_safe states what this quoting cannot keep intact.
     if windows:
         # PowerShell treats U+2018 to U+201B as single quotes too. Doubling each one keeps the argument literal.
-        # native.shell_safe states what this quoting cannot keep intact.
         return '& ' + ' '.join("'" + re.sub("(['\u2018-\u201b])", r'\1\1', arg) + "'" for arg in cmd)
-    return shlex.join(cmd)
+    # Every argument after the command word is quoted: fish expands a bare %self, and zsh a bare =word, which
+    # shlex.join leaves bare. The command word stays bare when it can, so that a shell alias for the CLI applies.
+    return ' '.join([shlex.quote(cmd[0]), *("'" + arg.replace("'", "'\"'\"'") + "'" for arg in cmd[1:])])
 
 
 def publish(path, source):
