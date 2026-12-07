@@ -142,6 +142,13 @@ def write_receipt(path, revisions):
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(stream.name, path)
+    if os.name != 'nt':
+        # The rename is durable only after the folder that holds it is synced.
+        folder = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
 
 
 def as_json(value):
@@ -253,7 +260,7 @@ def capture(repo, scratch, tool, home, args, state, version, rollout_stamps):
 
 
 def stable_snapshot(repo, scratch, tool, home, args):
-    # Outside the retry, so that a missing CLI is not reported as a change.
+    # Read the CLI version before the retry loop, so that a missing CLI is not reported as a session change.
     version = native.cli_version(tool)
     for wait in (*CAPTURE_WAITS, None):
         try:
@@ -299,7 +306,11 @@ def save_locked(remote, repo, scratch, args, available, tool, home):
         parents = ['-p', prior]
     commit = git(repo, '-c', 'user.name=Session Archive', '-c', 'user.email=session-archive@localhost',
                  'commit-tree', tree, *parents, '-m', f'Save {tool} {uid}').decode().strip()
-    write_receipt(receipt, {prior, commit} if prior else {commit})
+    try:
+        write_receipt(receipt, {prior, commit} if prior else {commit})
+    except OSError as exc:
+        raise ArchiveError(f"Save could not record revision {commit} on this machine: {exc}. "
+                           "Save did not change the archive.") from exc
     leases = [f'--force-with-lease={ref}:{prior or ""}']
     updates = [commit + ':' + ref]
     if not prior:
@@ -498,7 +509,7 @@ def install_snapshot(tool, uid, home, manifest, staged, scratch, revision, held)
             if len(transcripts) > 1:
                 raise ArchiveError(f"This machine has more than one transcript of session {uid}: "
                                    f"{', '.join(map(str, transcripts))}. Restore into a fresh profile.")
-            if revision in held or descends(home, uid, archived):
+            if transcripts and (revision in held or descends(home, uid, archived)):
                 raise ArchiveError(f"This machine changed session {uid} after revision {revision[:12]}. "
                                    "Save it instead, or restore into a fresh profile.")
             if os.environ.get('CLAUDE_CODE_SESSION_ID', '').strip().lower() == uid:
@@ -506,9 +517,9 @@ def install_snapshot(tool, uid, home, manifest, staged, scratch, revision, held)
                                    "Restore would replace the session's files.")
             records = native.claude_open_records(home, uid)
             if records:
-                details = '; '.join(f'{path} ({reason})' for path, reason in records)
+                details = '; '.join(f'{path} ({reason})' for path, reason, _ in records)
                 advice = ("If a reason names another PID namespace, check from inside that container or sandbox "
-                          "whether the process still runs. " if any('namespace' in reason for _, reason in records) else "")
+                          "whether the process still runs. " if any(elsewhere for _, _, elsewhere in records) else "")
                 raise ArchiveError(f"Claude Code may have session {uid} open: {details}. Exit any Claude Code process "
                                    f"that has the session open, then restore again. {advice}Delete a record only after "
                                    "the process it names has ended.")
@@ -539,9 +550,10 @@ def replace_local(tool, uid, home, manifest, staged, scratch, entries):
             try:
                 if entry.is_dir() and not entry.is_symlink():
                     remove_empty_folders(entry)
-                # Moving back never overwrites data written after the move: the call below fails, that
-                # data stays, and the old copy stays in the backup. os.replace would
-                # overwrite a file, so each file goes back by link and unlink.
+                # Moving back never overwrites data written after the move. os.replace of a folder fails
+                # when the folder exists with content, and os.link fails when the file exists. In both
+                # cases the new data stays and the old copy stays in the backup. os.replace would
+                # overwrite a file, so each file goes back by os.link and unlink.
                 if target.is_dir():
                     os.replace(target, entry)
                 else:

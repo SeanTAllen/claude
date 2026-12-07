@@ -200,7 +200,7 @@ def claude_files(home, uid, project):
 
 
 def claude_open_records(home, uid):
-    # Returns (record path, reason) for each record that shows a process that may have session uid
+    # Returns (record path, reason, in another PID namespace) for each record that shows a process that may have session uid
     # open. Claude Code records each running session in sessions/<pid>.json. A record can outlive
     # its process, so a record counts as open only while its process may still run.
     folder = home / 'sessions'
@@ -214,13 +214,13 @@ def claude_open_records(home, uid):
             # while that process runs.
             pid = int(path.stem) if path.stem.isascii() and path.stem.isdigit() else 0
             if valid_pid(pid) and process_running(pid, None):
-                found.append((path, f'the record cannot be read and process {pid} is running'))
+                found.append((path, f'the record cannot be read and process {pid} is running', False))
             continue
         if entry is None or entry.get('sessionId') != uid:
             continue
         pid, started, record_domain = entry.get('pid'), entry.get('procStart'), entry.get('pidDomain')
         if not valid_pid(pid):
-            found.append((path, 'the record has no valid process ID'))
+            found.append((path, 'the record has no valid process ID', False))
         elif other_namespace(domain, record_domain):
             # The record's PID is a number in another PID namespace, so it cannot be looked up
             # here. A process on this machine that started before the last boot cannot be running.
@@ -229,9 +229,9 @@ def claude_open_records(home, uid):
             same_machine = machine != '' and record_domain.split(':')[:2] == ['linux', machine]
             if not (same_machine and booted is not None and isinstance(started_at, (int, float))
                     and not isinstance(started_at, bool) and started_at / 1000 < booted):
-                found.append((path, f'process {pid} belongs to another PID namespace and cannot be checked from here'))
+                found.append((path, f'process {pid} belongs to another PID namespace and cannot be checked from here', True))
         elif process_running(pid, started if isinstance(started, str) else None):
-            found.append((path, f'process {pid} is running'))
+            found.append((path, f'process {pid} is running', False))
     return found
 
 
