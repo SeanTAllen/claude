@@ -887,10 +887,10 @@ class SessionArchiveTest(unittest.TestCase):
         folder, _ = self.codex_family()
         self.command('save', UID)
         first_output = self.command('restore', UID, '--as-copy')
-        self.assertNotIn('already made', first_output)
+        self.assertNotIn('records as coming from', first_output)
         first = self.copy_id(first_output)
         second_output = self.command('restore', UID, '--as-copy')
-        self.assertIn(f'Copies of {UID} that this machine already made in this profile: {first}. This run makes '
+        self.assertIn(f'Sessions in this profile that this machine records as coming from {UID}: {first}. This run makes '
                       'another copy.', second_output)
         second = self.copy_id(second_output)
         self.assertNotEqual(first, second)
@@ -921,15 +921,15 @@ class SessionArchiveTest(unittest.TestCase):
                    for path in (self.a / '.codex/sessions').rglob('rollout-*.jsonl')}
         copied_child, = threads - {UID, CHILD, new_id}
         os.environ['CODEX_THREAD_ID'] = copied_child
-        with self.assertRaisesRegex(native.ArchiveError, f'is part of {new_id}, a copy that this machine made. {new_id} comes from a session that includes {CHILD}. To save the copy, run save {new_id}'):
+        with self.assertRaisesRegex(native.ArchiveError, f'comes from a copy of a session that includes {CHILD}. To save this session, run save {new_id}'):
             self.command('save', CHILD)
         self.command('save', new_id)
         self.assertIn(('codex', new_id), archive.refs(str(self.remote)))
         second_output = self.command('restore', new_id, '--as-copy')
-        self.assertNotIn('already made', second_output)
+        self.assertNotIn('records as coming from', second_output)
         second = self.copy_id(second_output)
         os.environ['CODEX_THREAD_ID'] = second
-        with self.assertRaisesRegex(native.ArchiveError, f'This session, {second}, is a copy that this machine made. {second} comes from a session that includes {UID}'):
+        with self.assertRaisesRegex(native.ArchiveError, f'This session, {second}, comes from a copy of a session that includes {UID}. To save this session, run save {second}'):
             self.command('save', UID)
 
     def test_restore_as_copy_refuses_when_marker_cannot_be_written(self):
@@ -979,10 +979,10 @@ class SessionArchiveTest(unittest.TestCase):
                    for path in (self.a / '.codex/sessions').rglob('rollout-*.jsonl')}
         copied_child, = threads - {UID, CHILD, new_id}
         os.environ['CODEX_THREAD_ID'] = copied_child
-        with self.assertRaisesRegex(native.ArchiveError, f'This session, {copied_child}, is part of {new_id}, a copy that this machine made. {new_id} comes from a session that includes {UID}. To save the copy, run save {new_id}'):
+        with self.assertRaisesRegex(native.ArchiveError, f'This session, {copied_child}, comes from a copy of a session that includes {UID}. To save this session, run save {new_id}'):
             self.command('save', UID)
         os.environ['CODEX_THREAD_ID'] = new_id
-        with self.assertRaisesRegex(native.ArchiveError, f'This session, {new_id}, is a copy that this machine made. {new_id} comes from a session that includes {CHILD}'):
+        with self.assertRaisesRegex(native.ArchiveError, f'This session, {new_id}, comes from a copy of a session that includes {CHILD}'):
             self.command('save', CHILD)
 
     def test_save_from_copy_refuses_in_another_profile(self):
@@ -997,8 +997,395 @@ class SessionArchiveTest(unittest.TestCase):
         self.command('restore', new_id)
         self.command('restore', UID)
         os.environ['CODEX_THREAD_ID'] = new_id
-        with self.assertRaisesRegex(native.ArchiveError, f'is a copy that this machine made. .* comes from a session that includes {UID}'):
+        with self.assertRaisesRegex(native.ArchiveError, f'comes from a copy of a session that includes {UID}'):
             self.command('save', UID)
+        # A copied sub-agent whose rollout is not in this profile: its .copy-of file names the session to save.
+        copied_child, = (path.stem for path in archive.copy_markers('codex').glob('*.copy-of') if path.stem != new_id)
+        rollout, = (second / '.codex').rglob(f'rollout-*{copied_child}.jsonl')
+        rollout.rename(rollout.with_name('moved'))
+        os.environ['CODEX_THREAD_ID'] = copied_child
+        with self.assertRaisesRegex(native.ArchiveError, f'To save this session, run save {new_id}'):
+            self.command('save', UID)
+
+    def archived_manifest(self, uid):
+        return json.loads(subprocess.check_output(['git', '--git-dir', self.remote, 'show',
+                                                   f'refs/heads/sessions/codex/{uid}:manifest.json']))
+
+    def saved_copy(self):
+        # A copy of the UID family, saved from this machine. Returns the copy's ID and its copied sub-agent.
+        self.codex_family()
+        self.command('save', UID)
+        new_id = self.copy_id(self.command('restore', UID, '--as-copy'))
+        self.command('save', new_id)
+        copied_child = next(path for path in archive.copy_markers('codex').glob('*.copy-of')
+                            if path.stem != new_id).stem
+        return new_id, copied_child
+
+    def test_save_records_copy_link_only_for_a_copy(self):
+        new_id, _ = self.saved_copy()
+        self.assertEqual(self.archived_manifest(new_id)['copied_from'], sorted([UID, CHILD]))
+        self.assertNotIn('copied_from', self.archived_manifest(UID))
+
+    def test_copy_restored_on_another_machine_refuses_original_ids(self):
+        new_id, copied_child = self.saved_copy()
+        self.at(self.b)
+        self.init_codex(self.b)
+        self.assertIn('Restored', self.command('restore', new_id))
+        # Install the original too: save of a session that is not in this profile fails for another reason.
+        self.command('restore', UID)
+        for member in (new_id, copied_child):
+            self.assertEqual(archive.copy_marker('codex', member).read_text().split(), [new_id, *sorted([UID, CHILD])])
+        os.environ['CODEX_THREAD_ID'] = new_id
+        for original in (UID, CHILD):
+            with self.subTest(original=original):
+                with self.assertRaisesRegex(native.ArchiveError, f'This session, {new_id}, comes from a copy of a session that '
+                                            f'includes {original}. To save this session, run save {new_id}'):
+                    self.command('save', original)
+        # The link is the same on both machines, so an unchanged copy needs no new revision.
+        self.assertIn('Already saved', self.command('save', new_id))
+
+    def test_plain_restore_without_copy_link_writes_no_markers(self):
+        self.codex_family()
+        self.command('save', UID)
+        self.at(self.b)
+        self.init_codex(self.b)
+        self.command('restore', UID)
+        self.assertFalse(archive.copy_markers('codex').exists())
+
+    def test_plain_restore_merges_existing_marker(self):
+        new_id, _ = self.saved_copy()
+        self.at(self.b)
+        self.init_codex(self.b)
+        marker = archive.copy_marker('codex', new_id)
+        marker.parent.mkdir(parents=True)
+        marker.write_text(f'{OTHER}\n{CHILD_WINDOW}')
+        self.command('restore', new_id)
+        self.assertEqual(marker.read_text().split(), [OTHER, *sorted([UID, CHILD, CHILD_WINDOW])])
+
+    def test_plain_restore_refuses_when_marker_cannot_be_written(self):
+        new_id, _ = self.saved_copy()
+        self.at(self.b)
+        self.init_codex(self.b)
+        blocker = self.base / 'blocker'
+        blocker.write_text('file')
+        with patch.object(archive, 'copy_markers', return_value=blocker / 'copies'):
+            with self.assertRaisesRegex(native.ArchiveError, f'could not record on this machine that {new_id} comes '
+                                        'from a copy.*did not install anything'):
+                self.command('restore', new_id)
+        self.assertEqual(list((self.b / '.codex').rglob('rollout-*')), [])
+
+    def test_plain_restored_copy_is_listed_before_another_copy(self):
+        new_id, _ = self.saved_copy()
+        self.at(self.b)
+        self.init_codex(self.b)
+        self.command('restore', new_id)
+        self.assertIn(f'Sessions in this profile that this machine records as coming from {UID}: {new_id}.',
+                      self.command('restore', UID, '--as-copy'))
+
+    def test_copy_of_a_restored_copy_refuses_first_original(self):
+        new_id, _ = self.saved_copy()
+        self.at(self.b)
+        self.init_codex(self.b)
+        second = self.copy_id(self.command('restore', new_id, '--as-copy'))
+        self.command('restore', UID)
+        os.environ['CODEX_THREAD_ID'] = second
+        with self.assertRaisesRegex(native.ArchiveError, f'This session, {second}, comes from a copy of a session that '
+                                    f'includes {UID}'):
+            self.command('save', UID)
+
+    def test_fork_of_copy_refuses_original_ids_on_every_machine(self):
+        new_id, _ = self.saved_copy()
+        fork = '44444444-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': new_id})
+        os.environ['CODEX_THREAD_ID'] = fork
+        with self.assertRaisesRegex(native.ArchiveError, f'This session, {fork}, comes from a copy of a session that '
+                                    f'includes {UID}. To save this session, run save {fork}'):
+            self.command('save', UID)
+        self.command('save', fork)
+        self.assertEqual(self.archived_manifest(fork)['copied_from'], sorted([UID, CHILD]))
+        self.at(self.b)
+        self.init_codex(self.b)
+        self.command('restore', fork)
+        self.command('restore', UID)
+        with self.assertRaisesRegex(native.ArchiveError, f'This session, {fork}, comes from a copy of a session that '
+                                    f'includes {UID}. To save this session, run save {fork}'):
+            self.command('save', UID)
+
+    def test_later_sub_agents_of_copy_refuse_original_ids(self):
+        new_id, _ = self.saved_copy()
+        missing = '55555555-2222-4333-8444-555555555555'
+        later = '44444444-2222-4333-8444-555555555555'
+        grandchild = '66666666-2222-4333-8444-555555555555'
+        legacy = '88888888-2222-4333-8444-555555555555'
+        # A v2 sub-agent; a v2 grandchild whose parent has no local rollout, so only session_id reaches the copy;
+        # and a legacy sub-agent with its own session_id and only the thread_spawn parent.
+        self.codex_rollout(later, {'session_id': new_id, 'parent_thread_id': new_id, 'multi_agent_version': 'v2'})
+        self.codex_rollout(grandchild, {'session_id': new_id, 'parent_thread_id': missing,
+                                        'multi_agent_version': 'v2'})
+        self.codex_rollout(legacy, {'session_id': legacy,
+                                    'source': {'subagent': {'thread_spawn': {'parent_thread_id': new_id}}}})
+        for current in (later, grandchild, legacy):
+            with self.subTest(current=current):
+                os.environ['CODEX_THREAD_ID'] = current
+                with self.assertRaisesRegex(native.ArchiveError, f'This session, {current}, comes from a copy of a '
+                                            f'session that includes {UID}. To save this session, run save {new_id}'):
+                    self.command('save', UID)
+
+    def test_unreadable_ancestor_refuses_only_where_copies_exist(self):
+        self.codex_family()
+        broken = '44444444-2222-4333-8444-555555555555'
+        fork = '66666666-2222-4333-8444-555555555555'
+        (self.a / '.codex/sessions/2026/12/02').mkdir(parents=True)
+        path = self.a / f'.codex/sessions/2026/12/02/rollout-2026-12-02T12-00-00-{broken}.jsonl'
+        path.write_text('not json\n')
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': broken})
+        self.assertIn('Saved', self.command('save', fork))
+        markers = archive.copy_markers('codex')
+        markers.mkdir(parents=True)
+        (markers / (OTHER + '.copy-of')).write_text(f'{OTHER}\n{CHILD_WINDOW}')
+        with self.assertRaisesRegex(native.ArchiveError, f'Cannot read the header of Codex session {broken} at '):
+            self.command('save', fork)
+
+    def test_unreadable_index_refuses_save_where_copies_exist(self):
+        new_id, _ = self.saved_copy()
+        os.environ['CODEX_THREAD_ID'] = new_id
+        with patch.object(native, 'selected_rollout', side_effect=sqlite3.OperationalError('disk image is malformed')):
+            with self.assertRaisesRegex(native.ArchiveError, f'Cannot look up the rollout of Codex session {new_id}: '
+                                        'disk image is malformed. This machine has .copy-of files'):
+                self.command('save', UID)
+
+    def test_header_id_that_is_not_a_uuid_refuses_where_copies_exist(self):
+        self.codex_family()
+        middle = '55555555-2222-4333-8444-555555555555'
+        fork = '66666666-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': middle})
+        markers = archive.copy_markers('codex')
+        for field, value in (('forked_from_id', 'not-a-uuid'), ('parent_thread_id', 'thread-xyz')):
+            with self.subTest(field=field):
+                self.codex_rollout(middle, {'session_id': middle, field: value})
+                with contextlib.suppress(FileNotFoundError):
+                    (markers / (OTHER + '.copy-of')).unlink()
+                # The second subtest's save finds the archive entry from the first.
+                self.assertRegex(self.command('save', fork), '^(Saved|Already saved) ')
+                markers.mkdir(parents=True, exist_ok=True)
+                (markers / (OTHER + '.copy-of')).write_text(f'{OTHER}\n{CHILD_WINDOW}')
+                with self.assertRaisesRegex(native.ArchiveError, f'Cannot read the header of Codex session {middle} '
+                                            f'at .*rollout-.*{middle}.jsonl: A Codex rollout header has a '):
+                    self.command('save', fork)
+
+    def test_looped_marker_on_a_member_stays_out_of_the_link(self):
+        new_id, _ = self.saved_copy()
+        marker = archive.copy_marker('codex', new_id)
+        marker.write_text(marker.read_text() + f'\n{new_id}')
+        local, = (self.a / '.codex').rglob(f'rollout-*{new_id}.jsonl')
+        with local.open('a') as stream:
+            stream.write(json.dumps({'type': 'response_item', 'payload': {'text': 'more'}}) + '\n')
+        self.command('save', new_id)
+        self.assertEqual(self.archived_manifest(new_id)['copied_from'], sorted([UID, CHILD]))
+        self.at(self.b)
+        self.init_codex(self.b)
+        self.command('restore', new_id)
+
+    def test_older_fork_with_source_as_session_id_is_told_to_save_itself(self):
+        new_id, _ = self.saved_copy()
+        fork = '44444444-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': new_id, 'forked_from_id': new_id})
+        os.environ['CODEX_THREAD_ID'] = fork
+        with self.assertRaisesRegex(native.ArchiveError, f'To save this session, run save {fork}'):
+            self.command('save', UID)
+
+    def test_forked_sub_agent_of_copy_is_told_to_save_the_copy(self):
+        new_id, _ = self.saved_copy()
+        later = '44444444-2222-4333-8444-555555555555'
+        self.codex_rollout(later, {'session_id': new_id, 'parent_thread_id': new_id, 'forked_from_id': new_id,
+                                   'multi_agent_version': 'v2'})
+        os.environ['CODEX_THREAD_ID'] = later
+        with self.assertRaisesRegex(native.ArchiveError, f'To save this session, run save {new_id}'):
+            self.command('save', UID)
+
+    def test_marker_that_lists_its_main_session_does_not_block_saving_it(self):
+        new_id, copied_child = self.saved_copy()
+        marker = archive.copy_marker('codex', copied_child)
+        marker.write_text(marker.read_text() + f'\n{new_id}')
+        os.environ['CODEX_THREAD_ID'] = copied_child
+        self.assertIn('Already saved', self.command('save', new_id))
+
+    def test_session_reached_as_original_is_still_walked_as_ancestor(self):
+        # The fork's .copy-of file lists OTHER, and OTHER is also the fork's source, a fork of the copy. Reaching
+        # OTHER first as an original must not stop the walk through its header.
+        new_id, _ = self.saved_copy()
+        fork = '44444444-2222-4333-8444-555555555555'
+        (archive.copy_markers('codex') / (fork + '.copy-of')).write_text(f'{fork}\n{OTHER}')
+        self.codex_rollout(OTHER, {'session_id': OTHER, 'forked_from_id': new_id})
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': OTHER})
+        self.assertEqual(archive.copy_lineage(self.a / '.codex', fork), {OTHER, UID, CHILD})
+
+    def test_restore_again_records_link_even_when_it_refuses(self):
+        new_id, _ = self.saved_copy()
+        self.at(self.b)
+        self.init_codex(self.b)
+        self.command('restore', new_id)
+        marker = archive.copy_marker('codex', new_id)
+        marker.unlink()
+        local, = (self.b / '.codex').rglob(f'rollout-*{new_id}.jsonl')
+        with local.open('a') as stream:
+            stream.write(json.dumps({'type': 'response_item', 'payload': {'text': 'more'}}) + '\n')
+        with self.assertRaisesRegex(native.ArchiveError, 'Save it instead'):
+            self.command('restore', new_id)
+        self.assertEqual(marker.read_text().split()[0], new_id)
+
+    def test_sub_agents_that_name_each_other_as_parent_do_not_loop(self):
+        new_id, _ = self.saved_copy()
+        x, y = '44444444-2222-4333-8444-555555555555', '55555555-2222-4333-8444-555555555555'
+        self.codex_rollout(x, {'session_id': new_id, 'parent_thread_id': y, 'multi_agent_version': 'v2'})
+        self.codex_rollout(y, {'session_id': new_id, 'parent_thread_id': x, 'multi_agent_version': 'v2'})
+        os.environ['CODEX_THREAD_ID'] = x
+        with self.assertRaisesRegex(native.ArchiveError, f'To save this session, run save {new_id}'):
+            self.command('save', UID)
+
+    def test_merge_gives_nested_sub_agents_the_main_session(self):
+        main, middle, deep = new_ids = ['30000000-2222-4333-8444-555555555555', '40000000-2222-4333-8444-555555555555',
+                                        '50000000-2222-4333-8444-555555555555']
+        archive.merge_copy_markers('codex', [deep], deep, [UID])
+        archive.merge_copy_markers('codex', [middle, deep], middle, [UID])
+        archive.merge_copy_markers('codex', new_ids, main, [UID])
+        for session in new_ids:
+            self.assertEqual(archive.copy_marker('codex', session).read_text().split()[0], main)
+
+    def test_copy_saved_without_link_gets_it_at_next_save(self):
+        self.codex_family()
+        self.command('save', UID)
+        new_id = self.copy_id(self.command('restore', UID, '--as-copy'))
+        with patch.object(archive, 'copy_lineage', return_value=set()):
+            self.command('save', new_id)
+        self.assertNotIn('copied_from', self.archived_manifest(new_id))
+        # The link alone adds a revision.
+        self.assertIn('Saved', self.command('save', new_id))
+        self.assertEqual(self.archived_manifest(new_id)['copied_from'], sorted([UID, CHILD]))
+
+    def test_restore_again_brings_back_lost_link(self):
+        new_id, _ = self.saved_copy()
+        self.at(self.b)
+        self.init_codex(self.b)
+        self.command('restore', new_id)
+        marker = archive.copy_marker('codex', new_id)
+        marker.unlink()
+        self.command('restore', new_id)
+        self.assertEqual(marker.read_text().split()[0], new_id)
+
+    def test_fork_of_copy_with_history_base_records_link(self):
+        new_id, _ = self.saved_copy()
+        folder = self.a / '.codex/sessions/2026/12/03'
+        folder.mkdir(parents=True)
+        prefix_id, fork = '55555555-2222-4333-8444-555555555555', '44444444-2222-4333-8444-555555555555'
+        def record(ordinal, kind, **payload):
+            return (json.dumps({'ordinal': ordinal, 'type': kind, 'payload': payload}) + '\n').encode()
+        prefix = record(0, 'session_meta', id=prefix_id) + record(1, 'turn_context', model='m', effort='high')
+        (folder / f'rollout-2026-12-03T12-34-56-{prefix_id}.jsonl').write_bytes(prefix)
+        base = dict(thread_id=prefix_id, end_byte_offset=len(prefix), end_ordinal_exclusive=2)
+        (folder / f'rollout-2026-12-03T12-34-57-{fork}.jsonl').write_bytes(
+            record(2, 'session_meta', id=fork, session_id=fork, forked_from_id=new_id, history_base=base)
+            + record(3, 'turn_context', model='m', effort='high'))
+        self.command('save', fork)
+        self.assertEqual(self.archived_manifest(fork)['copied_from'], sorted([UID, CHILD]))
+
+    def test_sub_agent_of_older_style_fork_is_told_to_save_the_fork(self):
+        new_id, _ = self.saved_copy()
+        fork = '44444444-2222-4333-8444-555555555555'
+        sub_agent = '55555555-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': new_id, 'forked_from_id': new_id})
+        self.codex_rollout(sub_agent, {'session_id': new_id, 'parent_thread_id': fork, 'multi_agent_version': 'v2'})
+        os.environ['CODEX_THREAD_ID'] = sub_agent
+        with self.assertRaisesRegex(native.ArchiveError, f'To save this session, run save {fork}'):
+            self.command('save', UID)
+
+    def test_legacy_forked_sub_agent_is_told_to_save_its_parent(self):
+        new_id, _ = self.saved_copy()
+        legacy = '55555555-2222-4333-8444-555555555555'
+        self.codex_rollout(legacy, {'session_id': legacy, 'forked_from_id': new_id,
+                                    'source': {'subagent': {'thread_spawn': {'parent_thread_id': new_id}}}})
+        os.environ['CODEX_THREAD_ID'] = legacy
+        with self.assertRaisesRegex(native.ArchiveError, f'To save this session, run save {new_id}'):
+            self.command('save', UID)
+
+    def test_sub_agent_walk_takes_the_lowest_parent(self):
+        new_id, _ = self.saved_copy()
+        low, high = '30000000-2222-4333-8444-555555555555', 'e0000000-2222-4333-8444-555555555555'
+        legacy = '55555555-2222-4333-8444-555555555555'
+        self.codex_rollout(low, {'session_id': low, 'forked_from_id': new_id})
+        self.codex_rollout(high, {'session_id': high, 'forked_from_id': new_id})
+        self.codex_rollout(legacy, {'session_id': legacy, 'parent_thread_id': high,
+                                    'source': {'subagent': {'thread_spawn': {'parent_thread_id': low}}}})
+        os.environ['CODEX_THREAD_ID'] = legacy
+        with self.assertRaisesRegex(native.ArchiveError, f'To save this session, run save {low}'):
+            self.command('save', UID)
+
+    def test_sub_agent_walk_uses_copy_of_file_of_a_parent_not_on_this_machine(self):
+        new_id, copied_child = self.saved_copy()
+        legacy = '55555555-2222-4333-8444-555555555555'
+        self.codex_rollout(legacy, {'session_id': legacy,
+                                    'source': {'subagent': {'thread_spawn': {'parent_thread_id': copied_child}}}})
+        rollout, = (self.a / '.codex').rglob(f'rollout-*{copied_child}.jsonl')
+        rollout.rename(rollout.with_name('moved'))
+        os.environ['CODEX_THREAD_ID'] = legacy
+        with self.assertRaisesRegex(native.ArchiveError, f'To save this session, run save {new_id}'):
+            self.command('save', UID)
+
+    def test_sub_agent_entry_restored_first_gets_its_main_session_later(self):
+        new_id, copied_child = self.saved_copy()
+        self.command('save', copied_child)
+        self.at(self.b)
+        self.init_codex(self.b)
+        self.command('restore', copied_child)
+        marker = archive.copy_marker('codex', copied_child)
+        self.assertEqual(marker.read_text().split()[0], copied_child)
+        self.command('restore', new_id)
+        self.assertEqual(marker.read_text().split()[0], new_id)
+
+    def test_only_valid_copy_of_files_turn_on_header_reads(self):
+        self.codex_family()
+        broken = '44444444-2222-4333-8444-555555555555'
+        fork = '66666666-2222-4333-8444-555555555555'
+        (self.a / '.codex/sessions/2026/12/02').mkdir(parents=True)
+        (self.a / f'.codex/sessions/2026/12/02/rollout-2026-12-02T12-00-00-{broken}.jsonl').write_text('not json\n')
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': broken})
+        markers = archive.copy_markers('codex')
+        markers.mkdir(parents=True)
+        (markers / (OTHER + '.copy-of')).write_text('')
+        # A temporary file from an interrupted write holds valid lines but is not a .copy-of file.
+        (markers / 'tmpabc123').write_text(f'{OTHER}\n{CHILD_WINDOW}')
+        self.assertIn('Saved', self.command('save', fork))
+
+    @unittest.skipIf(os.name == 'nt' or os.geteuid() == 0, 'needs POSIX permissions without root')
+    def test_unreadable_copies_folder_refuses_save(self):
+        new_id, _ = self.saved_copy()
+        markers = archive.copy_markers('codex')
+        markers.chmod(0)
+        self.addCleanup(markers.chmod, 0o755)
+        with self.assertRaisesRegex(native.ArchiveError, f'Cannot read {re.escape(str(markers))}: '):
+            self.command('save', new_id)
+
+    def test_compressed_ancestor_without_zstd_says_to_install_zstd(self):
+        new_id, _ = self.saved_copy()
+        fork = '66666666-2222-4333-8444-555555555555'
+        self.codex_rollout(fork, {'session_id': fork, 'forked_from_id': new_id})
+        rollout, = (self.a / '.codex').rglob(f'rollout-*{new_id}.jsonl')
+        rollout.rename(rollout.with_name(rollout.name + '.zst'))
+        with patch.object(native.shutil, 'which', return_value=None):
+            with self.assertRaisesRegex(native.ArchiveError, '^Codex compressed rollouts need zstd'):
+                self.command('save', fork)
+
+    def test_manifest_copy_link_is_validated(self):
+        base = {'format': 1, 'tool': 'codex', 'id': UID, 'members': [UID, CHILD], 'files': {}}
+        bad = [('codex', 'x'), ('codex', ['nope']), ('codex', [CHILD]), ('codex', [7]), ('claude', [OTHER])]
+        for tool, link in bad:
+            with self.subTest(tool=tool, link=link):
+                manifest = dict(base, tool=tool, copied_from=link)
+                with patch.object(archive, 'blob', return_value=json.dumps(manifest).encode()):
+                    with self.assertRaisesRegex(native.ArchiveError, 'Invalid copy link in the archive manifest'):
+                        archive.read_manifest(None, tool, UID)
+        with patch.object(archive, 'blob', return_value=json.dumps(dict(base, copied_from=[OTHER])).encode()):
+            self.assertEqual(archive.read_manifest(None, 'codex', UID)[0]['copied_from'], [OTHER])
 
     def test_save_ignores_copy_marker_without_a_full_uuid(self):
         self.codex_family()
@@ -1014,7 +1401,7 @@ class SessionArchiveTest(unittest.TestCase):
         self.command('save', UID)
         new_id = self.copy_id(self.command('restore', UID, '--as-copy'))
         os.environ['CODEX_THREAD_ID'] = f' {new_id}\n'
-        with self.assertRaisesRegex(native.ArchiveError, f'This session, {new_id}, is a copy that this machine made. {new_id} comes from a session that includes {UID}. To save the copy, run save {new_id}'):
+        with self.assertRaisesRegex(native.ArchiveError, f'This session, {new_id}, comes from a copy of a session that includes {UID}. To save this session, run save {new_id}'):
             self.command('save', UID)
         self.command('save', new_id)
         os.environ['CODEX_THREAD_ID'] = UID
@@ -1106,7 +1493,7 @@ class SessionArchiveTest(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(self.b / '.codex/goals_1.sqlite')) as db, db:
             db.execute('create table thread_goals(thread_id text primary key, tokens_used integer)')
             db.execute('create table thread_goal_continuation_deferrals(thread_id text primary key, reason text)')
-        self.assertNotIn('already made', self.command('restore', UID, '--as-copy'))
+        self.assertNotIn('records as coming from', self.command('restore', UID, '--as-copy'))
 
     def test_partial_marker_write_leaves_no_markers(self):
         folder, _ = self.codex_family()
@@ -1131,7 +1518,7 @@ class SessionArchiveTest(unittest.TestCase):
         markers = archive.copy_markers('codex')
         markers.mkdir(parents=True)
         (markers / (OTHER + '.copy-of')).write_text(f'{OTHER}\n{UID}\n{CHILD}')
-        self.assertNotIn('already made', self.command('restore', UID, '--as-copy'))
+        self.assertNotIn('records as coming from', self.command('restore', UID, '--as-copy'))
 
     def test_interrupted_copy_leaves_no_markers(self):
         self.codex_family()
@@ -1531,16 +1918,22 @@ class SessionArchiveTest(unittest.TestCase):
                 self.command('restore', UID, '--as-copy')
         self.assertEqual(sorted(path.name for path in folder.iterdir()), before)
 
-    def copy_one(self, header=None, records=(), staged=None, suffix='', rows=None, folder='sessions/2026/12/01/'):
+    def copy_one(self, header=None, records=(), staged=None, suffix='', rows=None, folder='sessions/2026/12/01/',
+                 extra=None):
         path = self.base / 'staged-rollout'
         if staged is None:
             lines = [{'type': 'session_meta', 'payload': header}, *records]
             staged = ''.join(json.dumps(line) + '\n' for line in lines).encode()
         path.write_bytes(staged)
-        manifest = {'id': UID, 'members': [UID], 'rows': {} if rows is None else rows, 'files': {}}
+        manifest = {'id': UID, 'members': [UID], 'rows': {} if rows is None else rows, 'files': {}, **(extra or {})}
         scratch = Path(tempfile.mkdtemp(dir=self.base))
         return archive.codex_copy(
             manifest, {f'{folder}rollout-2026-12-01T12-34-56-{UID}.jsonl{suffix}': path}, scratch)[:2]
+
+    def test_copy_manifest_has_no_copy_link(self):
+        # The archived copied_from lists what the original comes from, not what the copy comes from.
+        manifest, _ = self.copy_one({'id': UID, 'session_id': UID}, extra={'copied_from': [OTHER]})
+        self.assertNotIn('copied_from', manifest)
 
     def test_copy_refuses_rollout_of_another_session(self):
         with self.assertRaisesRegex(native.ArchiveError, f'Its header has the ID .{CHILD}., not {UID}'):

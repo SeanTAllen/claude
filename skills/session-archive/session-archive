@@ -113,10 +113,11 @@ def receipt_path(remote, tool, uid):
 
 
 def copy_markers(tool):
-    # The folder of .copy-of files on this machine. Each file is named after one session that restore --as-copy
-    # made. Its first line is the ID of the copy's main session, and the other lines are the IDs of the original
-    # session and its sub-agents. The path has no archive or profile key, because every copy ID is a new
-    # random UUID.
+    # The folder of .copy-of files on this machine. Each file is named after a copy that restore --as-copy made,
+    # or after a session that restore installed from an archive entry with copied_from. Its first line is the
+    # main session to save for it. The other lines are the sessions it comes from: the original session, its
+    # sub-agents, and their own originals. The path has no archive or profile key, because a link is a fact
+    # about session IDs, which are random UUIDs.
     return state_root() / 'copies' / tool
 
 
@@ -124,19 +125,31 @@ def copy_marker(tool, uid):
     return copy_markers(tool) / (uid + '.copy-of')
 
 
-def write_copy_markers(tool, copy_of, new):
-    for copy in copy_of:
-        write_lines(copy_marker(tool, copy), [new, *sorted(copy_of.values())])
+def write_copy_markers(tool, renamed, new, originals):
+    for copy in renamed:
+        write_lines(copy_marker(tool, copy), [new, *sorted(originals)])
 
 
-def remove_copy_markers(tool, copy_of):
-    for copy in copy_of:
+def merge_copy_markers(tool, members, main, originals):
+    # Adds what an archive entry records to each member's .copy-of file, and keeps what the file has. A file whose
+    # main session is a member of this entry, from a restore of a sub-agent's own entry, gets this entry's main
+    # session: every member is part of it.
+    for member in members:
+        first, lines = read_copy_marker(copy_marker(tool, member))
+        if not first or first in members and first != main:
+            first = main
+        write_lines(copy_marker(tool, member), [first, *sorted((set(lines) | set(originals)) - {first})])
+
+
+def remove_copy_markers(tool, renamed):
+    for copy in renamed:
         with contextlib.suppress(OSError):
             copy_marker(tool, copy).unlink()
 
 
 def read_copy_marker(path):
-    # The copy's main session and the sessions it comes from, or (None, []) for a missing or damaged file.
+    # The main session to save and the sessions it comes from, or (None, []) for a missing or damaged file. Save
+    # ignores a damaged file, so that it never causes a refusal.
     try:
         lines = path.read_text(encoding='ascii').split()
     except (OSError, UnicodeDecodeError):
@@ -146,8 +159,22 @@ def read_copy_marker(path):
     return lines[0], lines[1:]
 
 
+def has_copy_links(tool):
+    # Whether this machine has a valid .copy-of file. An unreadable folder is an error, because skipping it
+    # would save without the links it holds.
+    try:
+        with os.scandir(copy_markers(tool)) as entries:
+            return any(entry.name.endswith('.copy-of') and read_copy_marker(Path(entry.path))[0] for entry in entries)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise ArchiveError(f"Cannot read {copy_markers(tool)}: {exc}. Save reads it to keep the links of copies "
+                           "on this machine.") from exc
+
+
 def earlier_copies(tool, uid, home):
-    # The main sessions, installed in this profile, of copies that this machine already made from `uid`.
+    # The main sessions, installed in this profile, that this machine's .copy-of files record as coming from
+    # `uid`.
     found = set()
     with contextlib.suppress(OSError):
         for marker in copy_markers(tool).glob('*.copy-of'):
@@ -157,22 +184,78 @@ def earlier_copies(tool, uid, home):
     return sorted(found)
 
 
-def copy_origin(tool, uid):
-    # Returns the main session of the copy that `uid` belongs to (None if `uid` is not part of a copy) and
-    # every session that the copy comes from, through copies of copies.
-    root, found, pending = None, set(), [uid]
+def codex_header(home, uid, path=None):
+    # For the copy-link walk: the header of the local rollout of `uid`, with its parent, main session and fork
+    # source IDs checked, or None when this profile has none. Raises when the rollout exists but cannot be read.
+    try:
+        if path is None:
+            found = native.root_files('codex', home, uid)
+            if not found:
+                return None
+            path = native.selected_rollout(home, uid, found)
+    except (ArchiveError, OSError, sqlite3.Error) as exc:
+        raise ArchiveError(f"Cannot look up the rollout of Codex session {uid}: {str(exc).rstrip('.')}. This machine "
+                           "has .copy-of files, so save must read that rollout's header to keep the links they "
+                           "record.") from exc
+    if path.name.endswith('.zst'):
+        native.require_zstd()
+    try:
+        header = native.rollout_header(path)
+        native.codex_lineage_ids(header)
+        return header
+    except (ArchiveError, OSError) as exc:
+        raise ArchiveError(f"Cannot read the header of Codex session {uid} at {path}: {str(exc).rstrip('.')}. This "
+                           "machine has .copy-of files, so save must read this header to keep the links they "
+                           "record. Repair the rollout.") from exc
+
+
+def copy_lineage(home, uid, path=None):
+    # The sessions that the Codex session `uid` comes from through copies. Header links (parents, main session,
+    # fork source) are followed from `uid` and its header ancestors; .copy-of files from every session found.
+    # Originals are followed only through their .copy-of files, so the result does not depend on which
+    # original rollouts this machine has.
+    if not has_copy_links('codex'):
+        return set()
+    # A session can be reached as a header link and as a .copy-of original. Each is followed once, because only a
+    # header link leads to its header.
+    found, seen, pending = set(), {(uid, True)}, [(uid, True)]
     while pending:
-        current = pending.pop()
-        main, originals = read_copy_marker(copy_marker(tool, current))
-        if main is None:
-            continue
-        if current == uid:
-            root = main
-        for line in originals:
-            if line not in found:
+        current, follow_header = pending.pop()
+        _, originals = read_copy_marker(copy_marker('codex', current))
+        links = [(line, False) for line in originals]
+        if follow_header:
+            header = codex_header(home, current, path if current == uid else None)
+            if header is not None:
+                links += [(line, True) for line in native.codex_lineage_ids(header)]
+        for line, header_link in links:
+            if not header_link:
                 found.add(line)
-                pending.append(line)
-    return root, found
+            if (line, header_link) not in seen:
+                seen.add((line, header_link))
+                pending.append((line, header_link))
+    return found
+
+
+def copy_target(home, current):
+    # The main session to save for `current`. For a session with a .copy-of file, it is that file's first line. A
+    # main session, including a fork, is its own main session. A sub-agent has its parent's main session, or the main session
+    # that its header names when the parent is not on this machine.
+    target, seen = current, {current}
+    while True:
+        main, _ = read_copy_marker(copy_marker('codex', target))
+        if main:
+            return main
+        header = codex_header(home, target)
+        if header is None or not native.codex_is_sub_agent(header):
+            return target
+        parents = sorted(native.codex_spawn_parents(header) - seen)
+        if parents and (read_copy_marker(copy_marker('codex', parents[0]))[0]
+                        or codex_header(home, parents[0]) is not None):
+            target = parents[0]
+            seen.add(target)
+            continue
+        root = native.codex_root_id(header)
+        return root if root and root not in seen else target
 
 
 @contextlib.contextmanager
@@ -319,6 +402,12 @@ def capture(repo, scratch, tool, home, args, state, version, rollout_stamps):
     manifest = dict(format=1, tool=tool, id=uid, members=members, model=model, effort=effort,
                     cwd=cwd, version=version, files={}, rows=rows,
                     project=primary.parent.name if tool == 'claude' else None)
+    if tool == 'codex':
+        # Leave members out: a .copy-of file can list a member of the copy, and read_manifest rejects a link that
+        # names a member.
+        copied_from = copy_lineage(home, uid, primary) - set(members)
+        if copied_from:
+            manifest['copied_from'] = sorted(copied_from)
     objects = {}
     for name in sorted(files):
         if not native.is_allowed(tool, name, set(members), manifest['project']):
@@ -362,13 +451,13 @@ def save(remote, repo, scratch, args, available):
 def save_locked(remote, repo, scratch, args, available, tool, home):
     uid = args.session
     current = os.environ.get('CODEX_THREAD_ID', '').strip() if tool == 'codex' else ''
-    if re.fullmatch(native.UUID_PATTERN, current) and current != uid:
-        root, originals = copy_origin(tool, current)
-        if uid in originals:
-            where = "is a copy that this machine made" if root == current else \
-                f"is part of {root}, a copy that this machine made"
-            raise ArchiveError(f"This session, {current}, {where}. {root} comes from a session that includes {uid}. "
-                               f"To save the copy, run save {root}. To save {uid}, run save {uid} outside the copy.")
+    if re.fullmatch(native.UUID_PATTERN, current) and current != uid and uid in copy_lineage(home, current):
+        target = copy_target(home, current)
+        # A .copy-of file that lists its own main session must not block saving that session.
+        if target != uid:
+            raise ArchiveError(f"This session, {current}, comes from a copy of a session that includes {uid}. To "
+                               f"save this session, run save {target}. To save {uid}, run save {uid} from a session "
+                               "that does not come from the copy.")
     if any(i == uid and t != tool for t, i in available):
         raise ArchiveError("The archive already contains this ID under another CLI.")
     prior = available.get((tool, uid))
@@ -464,6 +553,11 @@ def read_manifest(repo, tool, uid):
     members = set(native.session_id(i) for i in m['members'])
     if uid not in members or not isinstance(m['files'], dict):
         raise ArchiveError("Incomplete archive manifest.")
+    copied_from = m.get('copied_from', [])
+    if not isinstance(copied_from, list) or not all(
+            isinstance(i, str) and re.fullmatch(native.UUID_PATTERN, i) and i not in members for i in copied_from) \
+            or copied_from and tool != 'codex':
+        raise ArchiveError("Invalid copy link in the archive manifest.")
     return m, members
 
 
@@ -601,6 +695,14 @@ def restore(remote, repo, scratch, uid, available, as_copy):
         if as_copy:
             restore_copy(tool, uid, home, manifest, staged, scratch, commit)
             return
+        if manifest.get('copied_from'):
+            # Write the .copy-of files before the install, so that an installed session always has its link. They
+            # stay after a failure: they record facts about IDs, whether or not the sessions are installed.
+            try:
+                merge_copy_markers(tool, manifest['members'], uid, manifest['copied_from'])
+            except OSError as exc:
+                raise ArchiveError(f"Restore could not record on this machine that {uid} comes from a copy: {exc}. "
+                                   "Restore did not install anything.") from exc
         receipt = receipt_path(remote, tool, uid)
         install_snapshot(tool, uid, home, manifest, staged, scratch, commit, read_receipt(receipt))
         try:
@@ -622,24 +724,24 @@ def print_resume(tool, manifest, prompt=None, cwd_label='Source working director
 
 
 def restore_copy(tool, uid, home, manifest, staged, scratch, commit):
-    copy_manifest, copy_files, copy_of = codex_copy(manifest, staged, Path(tempfile.mkdtemp(dir=scratch)))
+    copy_manifest, copy_files, renamed = codex_copy(manifest, staged, Path(tempfile.mkdtemp(dir=scratch)))
     new = copy_manifest['id']
     earlier = earlier_copies(tool, uid, home)
     if earlier:
-        print(f"Copies of {uid} that this machine already made in this profile: {', '.join(earlier)}. This run "
-              "makes another copy.")
+        print(f"Sessions in this profile that this machine records as coming from {uid}: {', '.join(earlier)}. "
+              "This run makes another copy.")
     print(f"Installing a copy of {tool} {uid} as {new}.", flush=True)
     # The .copy-of files go first, so that an installed copy always has them.
     try:
-        write_copy_markers(tool, copy_of, new)
+        write_copy_markers(tool, renamed, new, set(renamed.values()) | set(manifest.get('copied_from', [])))
     except OSError as exc:
-        remove_copy_markers(tool, copy_of)
+        remove_copy_markers(tool, renamed)
         raise ArchiveError(f"Restore could not record on this machine that {new} is a copy of {uid}: {exc}. "
                            "Restore did not install anything.") from exc
     try:
         install_files(tool, new, home, copy_manifest, copy_files, scratch, FRESH_PROFILE[tool])
     except BaseException:
-        remove_copy_markers(tool, copy_of)
+        remove_copy_markers(tool, renamed)
         raise
     print(f"Restored {tool} {uid} at {commit} as a new session {new}. Source CLI: {manifest['version']!r}")
     print(f"The copy's history can still mention {uid} in text. The history can name the Zulip bot profile, "
@@ -754,7 +856,8 @@ def codex_copy(manifest, staged, scratch):
             continue
         rows[table] = [{key: ids.get(value, value) if isinstance(value, str) else value
                         for key, value in row.items()} for row in table_rows]
-    copy = {key: value for key, value in manifest.items() if key != 'files'}
+    # The copy's own link goes into its .copy-of files, not into this manifest.
+    copy = {key: value for key, value in manifest.items() if key not in ('files', 'copied_from')}
     copy.update(id=ids[manifest['id']], members=sorted(new_members), rows=rows)
     return copy, copied, {ids[member]: member for member in members}
 

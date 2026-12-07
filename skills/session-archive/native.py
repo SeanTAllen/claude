@@ -750,19 +750,47 @@ QUOTED_UUID = re.compile(rb'(?<!\\)"(' + UUID_PATTERN.encode() + rb')"')
 IMAGE_FOLDER = re.compile(rb'(?<=[/\\])(generated_images(?:/|(?:\\\\)+))(' + UUID_PATTERN.encode() + rb')(?![0-9a-f-])')
 
 
-def codex_parent_ids(header):
-    # The sessions that a rollout's header names as its parent or root. A fork names its source only in
-    # forked_from_id and is not a sub-agent of it.
-    payload = header['payload']
-    source = payload.get('source')
-    subagent = source.get('subagent') if isinstance(source, dict) else None
-    spawn = subagent.get('thread_spawn') if isinstance(subagent, dict) else None
-    values = [payload.get('parent_thread_id'), codex_root_id(header),
-              spawn.get('parent_thread_id') if isinstance(spawn, dict) else None]
+def _header_ids(values):
     values = [value for value in values if value is not None]
     if not all(isinstance(value, str) and re.fullmatch(UUID_PATTERN, value) for value in values):
         raise ArchiveError("A Codex rollout header has a parent or root ID that is not a UUID.")
     return set(values)
+
+
+def codex_spawn_parents(header):
+    # The sessions that a sub-agent's header names as its parent.
+    payload = header['payload']
+    source = payload.get('source')
+    subagent = source.get('subagent') if isinstance(source, dict) else None
+    spawn = subagent.get('thread_spawn') if isinstance(subagent, dict) else None
+    return _header_ids([payload.get('parent_thread_id'), spawn.get('parent_thread_id') if isinstance(spawn, dict)
+                        else None])
+
+
+def codex_parent_ids(header):
+    # The sessions that a rollout's header names as its parent or root. A fork names its source in forked_from_id,
+    # and an older Codex fork also as its session_id.
+    return codex_spawn_parents(header) | _header_ids([codex_root_id(header)])
+
+
+def codex_is_sub_agent(header):
+    # A fork is a main session, not a sub-agent.
+    payload = header['payload']
+    source = payload.get('source')
+    return payload.get('parent_thread_id') is not None or (isinstance(source, dict) and 'subagent' in source)
+
+
+def codex_lineage_ids(header):
+    # The sessions that a rollout's header names as its origins: its parents, its main session, and the session
+    # it was forked from. Unlike codex_fork_source, a forked_from_id that is not a UUID is an error here, because a
+    # skipped ID could lose a copy's link.
+    ids = codex_parent_ids(header)
+    source = header['payload'].get('forked_from_id')
+    if source is not None:
+        if not isinstance(source, str) or not re.fullmatch(UUID_PATTERN, source):
+            raise ArchiveError("A Codex rollout header has a forked_from_id that is not a UUID.")
+        ids.add(source)
+    return ids
 
 
 def codex_thread_id(header):
