@@ -94,6 +94,21 @@ def reconcile(current, desired, ownership):
 
 
 class SettingsPublication:
+    def start_stage(self):
+        token = uuid.uuid4().hex
+        stage = self.path.with_name(f".agent-install-{token}")
+        if self.installation.view.entry(stage):
+            raise FileExistsError(stage)
+        self.save("pending", {"token": token, "operation": "cleanup"})
+        return token, stage
+
+    def open_stage(self, stage):
+        try:
+            return os.open(stage, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            self.save("pending", None)
+            raise
+
     def recover(self):
         pending = self.load("pending")
         if not pending:
@@ -128,12 +143,10 @@ class SettingsPublication:
         self.save("pending", None)
 
     def publish_bytes(self, operation, data, next_state, created):
-        token = uuid.uuid4().hex
-        stage = self.path.with_name(f".agent-install-{token}")
-        self.save("pending", {"token": token, "operation": "cleanup"})
+        token, stage = self.start_stage()
         try:
             if operation != "remove":
-                fd = os.open(stage, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                fd = self.open_stage(stage)
                 with os.fdopen(fd, "wb") as stream:
                     stream.write(data)
                 if next_state and (created or operation == "create"):

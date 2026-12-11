@@ -7,7 +7,6 @@ on:
       - 'install.py'
       - 'antigravity_settings.py'
       - 'harness_settings.py'
-      - 'vendor/tomlkit/**'
       - 'profiles/**'
       - 'claude/**'
       - 'codex/**'

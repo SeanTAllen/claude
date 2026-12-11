@@ -1,19 +1,13 @@
-"""Apply committed defaults to editable Claude and Codex settings."""
+"""Install committed Claude and Codex settings as independent files."""
 
+import hashlib
 import json
-import math
 import os
 import subprocess
-import sys
-from collections.abc import Mapping
+import uuid
 from pathlib import Path
 
-from antigravity_settings import JSONLiteral, SettingsPublication, encode, file_version, invalid_constant
-
-sys.path.insert(0, str(Path(__file__).resolve().parent / "vendor"))
-import tomlkit
-
-ABSENT = object()
+from antigravity_settings import SettingsPublication, file_version
 
 
 def plain_path(path):
@@ -24,80 +18,6 @@ def plain_path(path):
         if name.startswith("//?/") and name[5:7] == ":/":
             return Path(name[4:])
     return path
-
-
-def unique_object(pairs):
-    value = dict(pairs)
-    if len(value) != len(pairs):
-        raise ValueError("duplicate key")
-    return value
-
-
-def parse(raw, scope, path):
-    try:
-        if scope == "codex":
-            return tomlkit.parse(raw.decode("utf-8"))
-        value = json.loads(raw, object_pairs_hook=unique_object, parse_int=JSONLiteral,
-                           parse_float=JSONLiteral, parse_constant=invalid_constant)
-        if isinstance(value, dict):
-            return value
-    except (ValueError, RecursionError, tomlkit.exceptions.TOMLKitError):
-        pass
-    raise ValueError(f"Cannot merge invalid {scope} settings in {path}") from None
-
-
-def same(left, right):
-    pairs = [(left, right)]
-    while pairs:
-        left, right = pairs.pop()
-        if isinstance(left, Mapping) and isinstance(right, Mapping):
-            if left.keys() != right.keys():
-                return False
-            pairs.extend((left[k], right[k]) for k in left)
-        elif isinstance(left, list) and isinstance(right, list):
-            if len(left) != len(right):
-                return False
-            pairs.extend(zip(left, right))
-        elif type(left) is not type(right):
-            return False
-        elif isinstance(left, float) and math.isnan(left) and math.isnan(right):
-            continue
-        elif left != right:
-            return False
-    return True
-
-
-def merge(local, before, upstream):
-    changed = False
-    pending = [(local, key, before.get(key, ABSENT), upstream.get(key, ABSENT))
-               for key in reversed(dict.fromkeys([*before, *upstream]))]
-    cleanup = []
-    while pending:
-        parent, key, old, new = pending.pop()
-        current = parent.get(key, ABSENT)
-        if same(old, new) or same(current, new):
-            continue
-        if (isinstance(current, Mapping) and (old is ABSENT or isinstance(old, Mapping))
-                and (new is ABSENT or isinstance(new, Mapping))):
-            if new is ABSENT:
-                cleanup.append((parent, key))
-            old = {} if old is ABSENT else old
-            new = {} if new is ABSENT else new
-            pending.extend((current, child, old.get(child, ABSENT), new.get(child, ABSENT))
-                           for child in reversed(dict.fromkeys([*old, *new])))
-        elif same(current, old):
-            if new is ABSENT:
-                del parent[key]
-            elif isinstance(parent, tomlkit.items.InlineTable) and isinstance(new, (Mapping, list)):
-                parent[key] = new.unwrap()
-            else:
-                parent[key] = new
-            changed = True
-    for parent, key in reversed(cleanup):
-        if not parent[key]:
-            del parent[key]
-            changed = True
-    return changed
 
 
 class HarnessSettings(SettingsPublication):
@@ -119,20 +39,16 @@ class HarnessSettings(SettingsPublication):
         self.owned = self.load("owned")
         entry = installation.view.entry(self.path)
         self.legacy = entry is not None and entry.kind == "link"
-        self.skip = entry is not None and not (self.legacy or self.owned)
+        self.shared_inode = entry and entry.kind == "file" and entry.metadata.st_nlink > 1
+        self.skip = uninstall and not (self.legacy or self.owned)
         if self.skip:
             return
         self.raw, self.identity = self.read()
         self.desired = None
         if not uninstall:
             relative = self.source.relative_to(installation.repo).as_posix()
-            tree = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"],
-                                  cwd=installation.repo, stdout=subprocess.DEVNULL, check=False)
-            revision = "HEAD" if tree.returncode == 0 else ""
-            self.desired = subprocess.check_output(["git", "show", f"{revision}:{relative}"],
+            self.desired = subprocess.check_output(["git", "cat-file", "blob", f"HEAD:{relative}"],
                                                    cwd=installation.repo)
-            self.upstream = parse(self.desired, scope, self.source)
-        self.output = self.result()
 
     def legacy_target(self):
         entry = self.installation.view.entry(self.path)
@@ -189,23 +105,34 @@ class HarnessSettings(SettingsPublication):
             self.db.execute("INSERT OR REPLACE INTO harness_settings VALUES (?, ?, ?)",
                             (self.scope, name, json.dumps(value)))
 
-    def result(self):
-        if self.uninstall or self.raw is None:
-            return self.desired
-        if self.legacy or not self.owned:
-            return self.raw
-        before = self.owned["source"].encode("utf-8")
-        if before == self.desired or self.raw == self.desired:
-            return self.raw
-        if self.raw == before:
-            return self.desired
-        local = parse(self.raw, self.scope, self.path)
-        if not merge(local, parse(before, self.scope, self.source), self.upstream):
-            return self.raw
-        if self.scope == "codex":
-            return tomlkit.dumps(local).encode("utf-8")
-        fields = [json.dumps(key) + ": " + encode(value) for key, value in local.items()]
-        return ("{\n  " + ",\n  ".join(fields) + "\n}\n" if fields else "{}\n").encode("utf-8")
+    def backup_path(self, token):
+        return self.path.with_name(f"{self.path.name}.pre-install-{uuid.UUID(hex=token).hex}")
+
+    def backup(self):
+        previous = self.load("backup")
+        if previous:
+            backup = self.backup_path(previous["token"])
+            entry = self.installation.view.entry(backup)
+            if (entry and entry.kind == "file" and file_version(entry.metadata) == previous["version"]
+                    and backup.read_bytes() == self.raw):
+                print(f"  previous settings already saved: {backup}")
+                return
+        if self.installation.dry_run:
+            print(f"  back up settings before installing: {self.path}")
+            return
+        token, stage = self.start_stage()
+        backup = self.backup_path(token)
+        try:
+            fd = self.open_stage(stage)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(self.raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            self.save("backup", {"token": token, "version": file_version(stage.stat())})
+            os.link(stage, backup)
+        finally:
+            self.recover()
+        print(f"  saved previous settings: {backup}")
 
     def apply(self):
         if self.blocked or self.skip:
@@ -217,16 +144,21 @@ class HarnessSettings(SettingsPublication):
         if self.uninstall:
             if self.legacy:
                 self.installation.remove(self.path)
-            elif created and self.raw == self.owned["source"].encode("utf-8"):
+            elif created and hashlib.sha256(self.raw).hexdigest() == self.owned.get("digest"):
                 self.write("remove", None, None, False)
             self.save("owned", None)
+            self.save("backup", None)
             return
-        state = {"source": self.desired.decode("utf-8"), "created": self.identity if created else None}
-        if self.legacy or self.raw != self.output:
+        if (self.raw is not None and self.raw != self.desired
+                and (not self.owned or "digest" not in self.owned)):
+            self.backup()
+        state = {"digest": hashlib.sha256(self.desired).hexdigest(), "created": self.identity if created else None}
+        if self.legacy or self.shared_inode or self.raw != self.desired:
             operation = "replace" if self.identity is not None else "create"
-            self.write(operation, self.output, state, created or self.raw is None)
+            self.write(operation, self.desired, state, created or self.raw is None)
         else:
             self.save("owned", state)
+        self.save("backup", None)
 
     def write(self, operation, data, state, created):
         print(f"  {operation} settings: {self.path}")
