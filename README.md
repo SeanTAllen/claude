@@ -26,8 +26,8 @@ Both profiles install the same skills, settings, hooks, and environment files fo
 | `skills/<name>/` | `~/.claude/skills/<name>/` | `~/.agents/skills/<name>/` | `~/.agents/skills/<name>/` |
 | `claude/hooks/` | `~/.claude/hooks/` | | |
 | `environments/` | `~/.claude/environments/` | | |
-| `claude/settings.json` | `~/.claude/settings.json` (symlink) | | |
-| `codex/config.toml` | | `~/.codex/config.toml` (symlink) | |
+| `claude/settings.json` | `~/.claude/settings.json` (copy of the committed file) | | |
+| `codex/config.toml` | | `~/.codex/config.toml` (copy of the committed file) | |
 | `antigravity/skills.json` | | | `~/.gemini/config/skills.json` |
 | `antigravity/settings.json` | | | `~/.gemini/antigravity-cli/settings.json` (merged by key) |
 
@@ -39,13 +39,13 @@ For profiles larger than 24,000 bytes, the installer splits the instructions at 
 
 To check the Antigravity installation, start `agy` in a project directory and enter `/skills`. Look for `pony-ref` from the public repository and `git-workflow` from this repository.
 
-Only the Claude Code and Codex CLI settings files use symlinks. On Windows, creating those links requires Developer Mode or administrator privileges. The installation filesystem must also support hard links so the installer can publish a new copy without overwriting a file created by another process.
+The installer creates regular files for Claude Code and Codex CLI settings. The filesystem must support hard links so the installer can publish a new file without overwriting a file another process created there.
 
-Run one installer at a time. Keep destination directories in place throughout each install or uninstall. When the installer is replacing or removing a symlink, leave that link in place until the command finishes. You can still save settings through an existing link.
+Run one installer at a time. Keep destination directories and legacy links in place until the command finishes. Pause settings edits, including changes saved by the harness, during install and uninstall.
 
 Save any pending Antigravity preference changes before running the installer. Wait until the command finishes before editing `~/.gemini/antigravity-cli/settings.json` again. If an install or uninstall stops partway through, rerun the same command before editing that file or moving a destination directory.
 
-If a regular file already occupies a destination on first install, the installer reports it and skips that file, except where it merges Antigravity preferences. It skips an existing Antigravity skills manifest. To use the repository version, move your file aside and rerun the installer. Skills from other repositories and files you add inside an installed directory stay in place.
+If a regular file already occupies a destination on first install, the installer reports it and skips that file, except for Claude, Codex, and Antigravity settings. It backs up differing Claude and Codex settings before adopting them. It merges Antigravity preferences by key. It skips an existing Antigravity skills manifest. To use the repository version, move your file aside and rerun the installer. Skills from other repositories and files you add inside an installed directory stay in place.
 
 ## Updating and editing
 
@@ -53,7 +53,7 @@ When updating, pull and install `ponylang/llm-skills` first. Use the same public
 
 Edit instructions, skills, hooks, and environment files in the clone. The installer copies tracked skill, hook, and environment files from the working tree, including uncommitted edits. Stage new files with `git add` to include them. Edits to installed copies are lost on reinstall. Edit a shared procedure in the skill that owns it. If a rule is written directly in both profiles and applies to both, edit both profile files.
 
-When the settings files are linked, changes made through `~/.claude/settings.json` or `~/.codex/config.toml` change the corresponding files in the clone and appear in `git diff`.
+Each install writes the exact bytes committed at `HEAD:claude/settings.json` and `HEAD:codex/config.toml` for the selected harnesses. A reinstall resets local edits, including project trust entries added by Codex. To keep an edit, bring it into the corresponding repository file and commit it before reinstalling.
 
 To change an Antigravity preference across machines, edit `antigravity/settings.json` in the clone. Each Antigravity install reapplies the preferences in that file. If you edited a managed preference locally, the installer saves your local value before reapplying the repository value. If you remove a preference from the clone, the next install restores it on the same terms as an uninstall.
 
@@ -67,13 +67,15 @@ python install.py --profile antithesis --claude --codex --antigravity
 
 Follow [the update order](#updating-and-editing). Update the public skills first, then pull and reinstall from the personal configuration clone you used for the original installation. The pull removes the old top-level `AGENTS.md`, so links to it will be broken until you reinstall. The installer replaces the old instruction, skill, hook, and environment links with copies. Select all installed harnesses when migrating to Antithesis.
 
-Installs dating from when `CLAUDE.md`, `settings.json`, and `hooks/` were at the top of the clone can use the same procedure. If you are moving the clone, uninstall from its original location first, then reinstall from the new location.
+Run the personal installer from its original checkout before you move that directory. It replaces its settings links with regular files. On first install, the installer backs up an existing regular settings file or the contents of a readable installer link if the bytes differ from the committed file. Later installs reset local edits without creating another backup. The backup name starts with `settings.json.pre-install-` or `config.toml.pre-install-`. The installer prints the full path. A dangling installer link has no contents to back up. After migration you can move the checkout.
+
+Installs dating from when `CLAUDE.md`, `settings.json`, and `hooks/` were at the top of the clone can use the same procedure.
 
 If you still have memories under `~/.claude/memory-inbox/`, move them into `~/.agents/memory-inbox/`, keeping their repository subdirectories.
 
 ## Uninstalling
 
-Run `python install.py --uninstall` to remove this repository’s installed files and links from all detected harnesses. To uninstall from one harness, pass `--claude`, `--codex`, or `--antigravity`. The installer rejects `--profile` with `--uninstall`.
+Run `python install.py --uninstall` to remove this repository’s installed assets from all detected harnesses. Uninstall preserves pre-existing regular settings files, settings migrated from readable links, and migration backups. It removes a fresh settings file only if it still contains the last installed defaults and has the file identity and modification time recorded at installation. To uninstall from one harness, pass `--claude`, `--codex`, or `--antigravity`. The installer rejects `--profile` with `--uninstall`.
 
 The shared `~/.agents/AGENTS.md` stays until you uninstall the last harness. If you installed both Codex and Antigravity, you can uninstall either and keep the personal skills in `~/.agents/skills/` for the other. Uninstalling Antigravity removes its installed profile, modular rules, and skills manifest.
 

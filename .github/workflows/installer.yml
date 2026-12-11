@@ -6,6 +6,7 @@ on:
       - 'AGENTS.md'
       - 'install.py'
       - 'antigravity_settings.py'
+      - 'harness_settings.py'
       - 'profiles/**'
       - 'claude/**'
       - 'codex/**'

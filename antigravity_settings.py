@@ -93,7 +93,79 @@ def reconcile(current, desired, ownership):
     return result, {"original": original, "applied": desired, "created": ownership["created"]}
 
 
-class Preferences:
+class SettingsPublication:
+    def start_stage(self):
+        token = uuid.uuid4().hex
+        stage = self.path.with_name(f".agent-install-{token}")
+        if self.installation.view.entry(stage):
+            raise FileExistsError(stage)
+        self.save("pending", {"token": token, "operation": "cleanup"})
+        return token, stage
+
+    def open_stage(self, stage):
+        try:
+            return os.open(stage, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            self.save("pending", None)
+            raise
+
+    def recover(self):
+        pending = self.load("pending")
+        if not pending:
+            return
+        token = pending["token"]
+        if uuid.UUID(hex=token).hex != token:
+            raise ValueError(f"Invalid staged settings path for {self.path}")
+        stage = self.path.with_name(f".agent-install-{token}")
+        view = self.installation.view
+        staged = view.entry(stage)
+        operation = pending["operation"]
+        if operation != "cleanup":
+            if operation == "remove":
+                published = staged is not None
+            elif operation == "replace":
+                published = staged is None
+            elif operation == "create":
+                dest = view.entry(self.path)
+                published = (staged and dest and staged.metadata and dest.metadata
+                             and os.path.samestat(staged.metadata, dest.metadata))
+            else:
+                raise ValueError(f"Invalid staged preferences operation: {operation}")
+            with self.db:
+                self.db.execute("BEGIN")
+                if published:
+                    self.save("owned", pending["next"])
+                self.save("pending", {"token": token, "operation": "cleanup"})
+        if staged:
+            if staged.kind != "file":
+                raise ValueError(f"Unexpected staged settings entry: {stage}")
+            self.installation.remove(stage, report=False)
+        self.save("pending", None)
+
+    def publish_bytes(self, operation, data, next_state, created):
+        token, stage = self.start_stage()
+        try:
+            if operation != "remove":
+                fd = self.open_stage(stage)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(data)
+                if next_state and (created or operation == "create"):
+                    stat = stage.stat()
+                    next_state["created"] = file_version(stat)
+            if self.read() != (self.raw, self.identity):
+                raise ValueError(f"Settings changed during installation. Retry: {self.path}")
+            self.save("pending", {"token": token, "operation": operation, "next": next_state})
+            if operation == "create":
+                os.link(stage, self.path)
+            elif operation == "replace":
+                os.replace(stage, self.path)
+            else:
+                os.replace(self.path, stage)
+        finally:
+            self.recover()
+
+
+class Preferences(SettingsPublication):
     def __init__(self, installation, uninstall):
         self.installation = installation
         self.path = installation.home / DESTINATION
@@ -148,39 +220,6 @@ class Preferences:
         else:
             self.db.execute("INSERT OR REPLACE INTO antigravity_preferences VALUES (?, ?)",
                             (name, json.dumps(value)))
-
-    def recover(self):
-        pending = self.load("pending")
-        if not pending:
-            return
-        token = pending["token"]
-        if uuid.UUID(hex=token).hex != token:
-            raise ValueError("Invalid staged Antigravity settings path")
-        stage = self.path.with_name(f".agent-install-{token}")
-        view = self.installation.view
-        staged = view.entry(stage)
-        operation = pending["operation"]
-        if operation != "cleanup":
-            if operation == "remove":
-                published = staged is not None
-            elif operation == "replace":
-                published = staged is None
-            elif operation == "create":
-                dest = view.entry(self.path)
-                published = (staged and dest and staged.metadata and dest.metadata
-                             and os.path.samestat(staged.metadata, dest.metadata))
-            else:
-                raise ValueError(f"Invalid staged preferences operation: {operation}")
-            with self.db:
-                self.db.execute("BEGIN")
-                if published:
-                    self.save("owned", pending["next"])
-                self.save("pending", {"token": token, "operation": "cleanup"})
-        if staged:
-            if staged.kind != "file":
-                raise ValueError(f"Unexpected staged settings entry: {stage}")
-            self.installation.remove(stage, report=False)
-        self.save("pending", None)
 
     def prepare_directory(self):
         marker = self.path.parent
@@ -268,26 +307,6 @@ class Preferences:
         self.retire_directory()
 
     def publish(self, operation, result, next_state, created):
-        token = uuid.uuid4().hex
-        stage = self.path.with_name(f".agent-install-{token}")
-        self.save("pending", {"token": token, "operation": "cleanup"})
-        try:
-            if operation != "remove":
-                fd = os.open(stage, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
-                    fields = (json.dumps(key) + ": " + value for key, value in result.items())
-                    stream.write("{\n  " + ",\n  ".join(fields) + "\n}\n" if result else "{}\n")
-                if next_state and (created or operation == "create"):
-                    stat = stage.stat()
-                    next_state["created"] = file_version(stat)
-            if self.read() != (self.raw, self.identity):
-                raise ValueError(f"Settings changed during installation. Retry: {self.path}")
-            self.save("pending", {"token": token, "operation": operation, "next": next_state})
-            if operation == "create":
-                os.link(stage, self.path)
-            elif operation == "replace":
-                os.replace(stage, self.path)
-            else:
-                os.replace(self.path, stage)
-        finally:
-            self.recover()
+        fields = (json.dumps(key) + ": " + value for key, value in result.items())
+        data = "{\n  " + ",\n  ".join(fields) + "\n}\n" if result else "{}\n"
+        self.publish_bytes(operation, data.encode("utf-8"), next_state, created)
