@@ -16,6 +16,16 @@ import tomlkit
 ABSENT = object()
 
 
+def plain_path(path):
+    if os.name == "nt":
+        name = path.as_posix()
+        if name[:8].upper() == "//?/UNC/":
+            return Path("//" + name[8:])
+        if name.startswith("//?/") and name[5:7] == ":/":
+            return Path(name[4:])
+    return path
+
+
 def unique_object(pairs):
     value = dict(pairs)
     if len(value) != len(pairs):
@@ -128,16 +138,10 @@ class HarnessSettings(SettingsPublication):
         entry = self.installation.view.entry(self.path)
         if entry and entry.kind == "link":
             raw_target = self.path.parent / self.path.readlink()
-            target = Path(os.path.normpath(raw_target))
-            if os.name == "nt":
-                name = target.as_posix()
-                if name[:8].upper() == "//?/UNC/":
-                    target = Path("//" + name[8:])
-                elif name.startswith("//?/") and name[5:7] == ":/":
-                    target = Path(name[4:])
+            target = plain_path(Path(os.path.normpath(raw_target)))
             if target in (self.source, self.installation.repo / self.path.name):
                 try:
-                    if raw_target.parent.resolve(strict=True) / raw_target.name == target:
+                    if plain_path(raw_target.parent.resolve(strict=True)) / raw_target.name == target:
                         return target
                 except (OSError, RuntimeError):
                     pass

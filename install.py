@@ -22,7 +22,7 @@ from pathlib import Path
 # Previewing an installation must leave the checkout untouched.
 sys.dont_write_bytecode = True
 import antigravity_settings
-from harness_settings import HarnessSettings
+from harness_settings import HarnessSettings, plain_path
 
 PROFILES = ("pony", "antithesis")
 INSTRUCTIONS = {
@@ -366,12 +366,7 @@ class DestinationView:
         return Path(os.path.realpath(path))
 
     def resolve(self, path, active):
-        if os.name == "nt":
-            name = path.as_posix()
-            if name[:8].upper() == "//?/UNC/":
-                path = Path("//" + name[8:])
-            elif name.startswith("//?/") and name[5:7] == ":/":
-                path = Path(name[4:])
+        path = plain_path(path)
         current = Path(os.path.realpath(path.anchor))
         changed = False
         for part in path.parts[1:]:

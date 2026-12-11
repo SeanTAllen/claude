@@ -867,12 +867,15 @@ runpy.run_path("install.py", run_name="__main__")
             self.assertEqual(dest.read_bytes(), expected)
             self.assertFalse(source.exists())
 
-    def test_settings_path_with_missing_intermediate_is_foreign(self):
+    def test_migrate_settings_only_if_link_reaches_the_template(self):
         source = self.repo / "claude/settings.json"
         dest = self.home / SETTINGS["claude"]
         link(dest, source.parent / "does-not-exist" / ".." / source.name)
+        reaches_template = dest.exists() and dest.samefile(source)
         self.cli("--profile", "pony", "--claude")
-        self.assertTrue(dest.is_symlink())
+        self.assertEqual(dest.is_symlink(), not reaches_template)
+        if reaches_template:
+            self.assertEqual(dest.read_bytes(), source.read_bytes())
 
     def test_settings_refresh_preserves_deletions_and_retries_parse_errors(self):
         cases = {
