@@ -14,6 +14,9 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "vendor"))
+import tomlkit
+
 SHARED = ".agents/AGENTS.md"
 ANTIGRAVITY_INSTRUCTIONS = ".gemini/AGENTS.md"
 ANTIGRAVITY_SETTINGS = ".gemini/antigravity-cli/settings.json"
@@ -62,8 +65,9 @@ class InstallerTest(unittest.TestCase):
         self.home.mkdir()
         self.repo = self.root / "repo"
         self.repo.mkdir()
-        for name in ("install.py", "antigravity_settings.py"):
+        for name in ("install.py", "antigravity_settings.py", "harness_settings.py"):
             shutil.copy2(ROOT / name, self.repo / name)
+        shutil.copytree(ROOT / "vendor", self.repo / "vendor")
         for name in ("profiles", "claude", "codex", "antigravity", "environments"):
             shutil.copytree(ROOT / name, self.repo / name)
         write(self.repo / "skills/one/SKILL.md", b"one")
@@ -752,14 +756,16 @@ runpy.run_path("install.py", run_name="__main__")
                 )
                 self.assertEqual(env_out.stdout, expected_text)
 
-    def test_settings_write_through_and_edits_to_copies(self):
+    def test_settings_and_assets_are_independent_copies(self):
         self.cli("--profile", "pony", "--claude", "--codex")
         for name, path in SETTINGS.items():
             installed = self.home / path
             source = self.repo / name / installed.name
-            self.assertTrue(installed.is_symlink())
+            self.assertFalse(installed.is_symlink())
+            original = source.read_bytes()
+            self.assertEqual(installed.read_bytes(), original)
             installed.write_bytes(b"edited settings")
-            self.assertEqual(source.read_bytes(), b"edited settings")
+            self.assertEqual(source.read_bytes(), original)
         for path, source, peer in (
             (INSTRUCTIONS["claude"], self.profile("pony"), SHARED),
             (".claude/skills/one/SKILL.md", self.repo / "skills/one/SKILL.md",
@@ -772,6 +778,163 @@ runpy.run_path("install.py", run_name="__main__")
         self.cli("--profile", "pony", "--claude")
         self.assertEqual((self.home / INSTRUCTIONS["claude"]).read_bytes(), self.profile("pony").read_bytes())
         self.assertEqual((self.home / ".claude/skills/one/SKILL.md").read_bytes(), b"one")
+
+    def test_migrate_dirty_links_move_checkout_then_update_defaults(self):
+        values = {
+            "claude": (b'{"theme":"blue","ui":{"shared":1,"obsolete":true}}',
+                       b'{"theme":"red","ui":{"shared":1,"obsolete":true,"my":9}}',
+                       b'{"theme":"green","ui":{"shared":2,"new":3}}'),
+            "codex": (b'theme="blue"\n[ui]\nshared=1\nobsolete=true\n',
+                      b'# mine\ntheme="red"\n[ui]\nshared=1\nobsolete=true\nmy=9\n',
+                      b'theme="green"\n[ui]\nshared=2\nnew=3\n'),
+        }
+        for name, (base, _, _) in values.items():
+            write(self.repo / name / Path(SETTINGS[name]).name, base)
+        self.git("add", "-u")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "defaults")
+        for name, (_, local, _) in values.items():
+            dest = self.home / SETTINGS[name]
+            template = self.repo / name / dest.name
+            template.write_bytes(local)
+            link(dest, template)
+        args = ("--profile", "pony", "--claude", "--codex")
+        before = snapshot(self.home)
+        self.cli(*args, "--dry-run")
+        self.assertEqual(snapshot(self.home), before)
+        self.cli(*args)
+        old = self.repo
+        self.repo = self.root / "renamed"
+        old.rename(self.repo)
+        for name, (_, local, upstream) in values.items():
+            dest = self.home / SETTINGS[name]
+            self.assertFalse(dest.is_symlink())
+            self.assertEqual(dest.read_bytes(), local)
+            write(self.repo / name / dest.name, upstream)
+        self.git("add", "-u")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "new defaults")
+        self.cli(*args)
+        expected = {"theme": "red", "ui": {"shared": 2, "my": 9, "new": 3}}
+        self.assertEqual(json.loads((self.home / SETTINGS["claude"]).read_bytes()), expected)
+        codex = (self.home / SETTINGS["codex"]).read_text(encoding="utf-8")
+        self.assertIn("# mine", codex)
+        self.assertEqual(tomlkit.parse(codex).unwrap(), expected)
+        before = {name: (self.home / rel).read_bytes() for name, rel in SETTINGS.items()}
+        self.cli(*args)
+        self.cli("--uninstall", "--claude", "--codex")
+        self.assertEqual({name: (self.home / rel).read_bytes() for name, rel in SETTINGS.items()}, before)
+
+    def test_readable_top_level_settings_and_foreign_link(self):
+        for name, rel in SETTINGS.items():
+            self.fresh_home(name)
+            path = self.home / rel
+            old = self.repo / path.name
+            old.write_bytes(b'{"custom":true}' if name == "claude" else b"custom=true\n")
+            link(path, old)
+            self.cli("--profile", "pony", f"--{name}")
+            self.assertFalse(path.is_symlink())
+            self.assertEqual(path.read_bytes(), old.read_bytes())
+            self.cli("--uninstall", f"--{name}")
+            self.assertEqual(path.read_bytes(), old.read_bytes())
+            path.unlink()
+            foreign = self.root / f"{name}-personal"
+            link(path, foreign)
+            self.cli("--profile", "pony", f"--{name}")
+            self.assertEqual(path.resolve(), foreign)
+            self.assertFalse(foreign.exists())
+
+    def test_settings_recover_interrupted_detach(self):
+        for name, rel in SETTINGS.items():
+            self.fresh_home(name)
+            path = self.home / rel
+            template = self.repo / name / path.name
+            link(path, template)
+            args = ("--profile", "pony", f"--{name}")
+            self.interrupt_at_publication("after", rel, *args)
+            self.cli(*args)
+            self.assertFalse(path.is_symlink())
+            self.assertEqual(path.read_bytes(), template.read_bytes())
+            self.assertFalse(list(path.parent.glob(".agent-install-*")))
+
+    def test_missing_worktree_settings_target_uses_git_defaults(self):
+        for name, rel in SETTINGS.items():
+            dest = self.home / rel
+            source = self.repo / name / dest.name
+            expected = source.read_bytes()
+            link(dest, source)
+            source.unlink()
+            self.cli("--profile", "pony", f"--{name}")
+            self.assertFalse(dest.is_symlink())
+            self.assertEqual(dest.read_bytes(), expected)
+            self.assertFalse(source.exists())
+
+    def test_settings_path_with_missing_intermediate_is_foreign(self):
+        source = self.repo / "claude/settings.json"
+        dest = self.home / SETTINGS["claude"]
+        link(dest, source.parent / "does-not-exist" / ".." / source.name)
+        self.cli("--profile", "pony", "--claude")
+        self.assertTrue(dest.is_symlink())
+
+    def test_settings_refresh_preserves_deletions_and_retries_parse_errors(self):
+        cases = {
+            "claude": (b'{"hide":1,"list":[1],"group":{"old":1}}',
+                       b'{"list":[2],"group":{"old":1,"custom":true}}',
+                       b'{"hide":2,"list":[3],"new":true}',
+                       b'{"list":[2],"group":{"custom":true},"new":true}'),
+            "codex": (b'hide=1\nlist=[1]\n[group]\nold=1\n',
+                      b'list=[2]\n[group]\nold=1\ncustom=true\n',
+                      b'hide=2\nlist=[3]\nnew=true\n',
+                      b'list=[2]\nnew = true\n[group]\ncustom=true\n'),
+        }
+        for name, (base, local, newer, expected) in cases.items():
+            path = self.home / SETTINGS[name]
+            source = self.repo / name / path.name
+            write(source, base)
+            self.git("add", "--", source)
+            args = ("--profile", "pony", f"--{name}")
+            self.cli(*args)
+            write(path, b"invalid private content")
+            write(source, newer)
+            self.git("add", "--", source)
+            failure = self.cli(*args, success=False)
+            self.assertIn(str(path), failure)
+            self.assertNotIn("invalid private content", failure)
+            self.assertEqual(path.read_bytes(), b"invalid private content")
+            write(path, local)
+            self.cli(*args)
+            if name == "claude":
+                self.assertEqual(json.loads(path.read_bytes()), json.loads(expected))
+            else:
+                self.assertEqual(tomlkit.parse(path.read_text()).unwrap(),
+                                 tomlkit.parse(expected.decode()).unwrap())
+
+    def test_codex_inline_parent_takes_nested_tables_and_nan_update(self):
+        path = self.home / SETTINGS["codex"]
+        source = self.repo / "codex/config.toml"
+        write(source, b'value=nan\n[tool]\nx=1\n')
+        self.git("add", "--", source)
+        args = ("--profile", "pony", "--codex")
+        self.cli(*args)
+        write(path, b'value=nan\ntool={x=2}\n')
+        write(source, b'value=4\n[tool]\nx=1\n[tool.extra]\na=true\n[[tool.deps]]\nn="one"\n')
+        self.git("add", "--", source)
+        self.cli(*args)
+        values = tomlkit.parse(path.read_text()).unwrap()
+        self.assertEqual(values, {"value": 4, "tool": {"x": 2, "extra": {"a": True}, "deps": [{"n": "one"}]}})
+
+    def test_claude_updates_settings_alongside_deeply_nested_data(self):
+        deep = b'[' * 600 + b'1' + b']' * 600
+        source = self.repo / "claude/settings.json"
+        path = self.home / SETTINGS["claude"]
+        write(source, b'{"deep":' + deep + b',"setting":1}')
+        self.git("add", "--", source)
+        args = ("--profile", "pony", "--claude")
+        self.cli(*args)
+        write(path, b'{"deep":' + deep + b',"setting":1,"extra":"local"}')
+        write(source, b'{"deep":' + deep + b',"setting":2}')
+        self.git("add", "--", source)
+        self.cli(*args)
+        self.assertEqual(json.loads(path.read_bytes())["setting"], 2)
+        self.assertIn(deep, path.read_bytes())
 
     def test_dry_run_reports_install_refresh_and_uninstall(self):
         args = ("--profile", "antithesis", "--codex")
@@ -840,10 +1003,10 @@ runpy.run_path("install.py", run_name="__main__")
         self.assertEqual(snapshot(self.home), before)
         actual = self.cli(*args)
         for rel in SETTINGS.values():
-            self.assertIn(f"  already linked: {self.home / rel}", actions(actual))
+            self.assertIn(f"  replace settings: {self.home / rel}", actions(actual))
         self.assertCountEqual(actions(preview), actions(actual))
         links = {path for path, value in snapshot(self.home).items() if value[0] == "link"}
-        expected = {Path(path) for path in SETTINGS.values()}
+        expected = set()
         for dest in SKILLS.values():
             expected.update(Path(dest) / name for name in ("foreign", "foreign-dangling"))
             self.assertEqual((self.home / dest / "one/SKILL.md").read_bytes(), b"one")
@@ -955,7 +1118,8 @@ runpy.run_path("install.py", run_name="__main__")
                         self.assertFalse((self.home / INSTRUCTIONS[name]).is_symlink())
                         self.assertTrue((self.home / INSTRUCTIONS[other]).is_symlink())
                     self.cli("--uninstall", f"--{name}")
-                    for rel in (INSTRUCTIONS[name], SETTINGS[name], f"{SKILLS[name]}/retired"):
+                    self.assertEqual((self.home / SETTINGS[name]).exists(), migrate)
+                    for rel in (INSTRUCTIONS[name], f"{SKILLS[name]}/retired"):
                         self.assertFalse(os.path.lexists(self.home / rel), rel)
                     self.assertTrue(os.path.lexists(self.home / SHARED))
                     for rel in (INSTRUCTIONS[other], SETTINGS[other], f"{SKILLS[other]}/one"):
@@ -1207,7 +1371,7 @@ runpy.run_path("install.py", run_name="__main__")
         self.cli("--profile", "pony", "--claude")
         for rel in (SHARED, INSTRUCTIONS["claude"]):
             self.assertEqual((real_home / rel).read_bytes(), self.profile("pony").read_bytes())
-        self.assertTrue((real_home / SETTINGS["claude"]).is_symlink())
+        self.assertFalse((real_home / SETTINGS["claude"]).is_symlink())
         self.cli("--uninstall", "--claude")
         for rel in (SHARED, INSTRUCTIONS["claude"], SETTINGS["claude"]):
             self.assertFalse(os.path.lexists(real_home / rel), rel)
@@ -1229,8 +1393,8 @@ runpy.run_path("install.py", run_name="__main__")
                         self.assertFalse((self.home / rel).is_symlink())
                         self.assertEqual((self.home / rel).read_bytes(),
                                          self.profile("pony").read_bytes())
-                    self.assertTrue(settings.is_symlink())
-                    self.assertTrue(settings.samefile(self.repo / "claude/settings.json"))
+                    self.assertFalse(settings.is_symlink())
+                    self.assertEqual(settings.read_bytes(), (self.repo / "claude/settings.json").read_bytes())
                     self.assertFalse(hooks.is_symlink())
                     self.assertEqual((hooks / "session-init.py").read_bytes(),
                                      (self.repo / "claude/hooks/session-init.py").read_bytes())

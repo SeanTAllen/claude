@@ -22,6 +22,7 @@ from pathlib import Path
 # Previewing an installation must leave the checkout untouched.
 sys.dont_write_bytecode = True
 import antigravity_settings
+from harness_settings import HarnessSettings
 
 PROFILES = ("pony", "antithesis")
 INSTRUCTIONS = {
@@ -57,7 +58,7 @@ def arguments():
                             help=f"select {name} explicitly")
     parser.add_argument("--dry-run", action="store_true", help="preview changes")
     parser.add_argument("--uninstall", action="store_true",
-                        help="remove installed files and settings links")
+                        help="remove installed files and unmodified managed settings")
     args = parser.parse_args()
     if args.uninstall and args.profile:
         parser.error("--uninstall does not take a --profile")
@@ -595,31 +596,6 @@ class Installation:
             else:
                 self.publish(scope, rel, source, rel in owned)
 
-    def settings(self, name, uninstall):
-        rel = SETTINGS[name]
-        dest = self.home / rel
-        source = self.repo / name / rel.name
-        if self.view.blocked(dest):
-            print(f"  skip (blocked settings path): {dest}")
-            return
-        target = self.view.link_target(dest)
-        if uninstall:
-            if target in {source, self.repo / rel.name}:
-                self.remove(dest)
-        elif target == source:
-            print(f"  already linked: {dest}")
-        elif not target and self.view.entry(dest):
-            print(f"  skip (existing path): {dest}")
-        else:
-            print(f"  link: {dest} -> {source}")
-            if self.dry_run:
-                self.view.replace(dest, Entry("link", target=source))
-            else:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                if target:
-                    dest.unlink()
-                dest.symlink_to(source)
-
     def legacy_install(self, name):
         sources = self.legacy_sources(name)
         if name in SETTINGS:
@@ -686,6 +662,8 @@ class Installation:
         if "antigravity" in names:
             preferences = antigravity_settings.Preferences(self, args.uninstall)
         assets = [] if args.uninstall else tracked_assets(self.repo, names)
+        settings = {name: HarnessSettings(self, name, SETTINGS[name], args.uninstall)
+                    for name in names if name in SETTINGS}
         layouts = {}
         for scope in (scope for batch in batches.values() for scope in batch):
             desired = {} if args.uninstall else desired_files(self.repo, args.profile, scope, assets, temporary)
@@ -693,10 +671,6 @@ class Installation:
                 raise ValueError(f"Missing instruction file: {desired[INSTRUCTIONS[scope]]}")
             if not args.uninstall and scope == "antigravity" and not desired[MANIFEST].is_file():
                 raise ValueError(f"Missing manifest: {desired[MANIFEST]}")
-            if not args.uninstall and scope in SETTINGS:
-                settings = self.repo / scope / SETTINGS[scope].name
-                if not settings.is_file():
-                    raise ValueError(f"Missing settings file: {settings}")
             layouts[scope] = desired
         with self.db:
             self.db.execute("BEGIN")
@@ -717,10 +691,10 @@ class Installation:
                 )
         for name, scopes in batches.items():
             for scope in scopes:
-                self.apply_scope(scope, layouts[scope], args, preferences)
-            self.record_profile(name, args, preferences)
+                self.apply_scope(scope, layouts[scope], args, preferences, settings)
+            self.record_profile(name, args, preferences, settings)
 
-    def apply_scope(self, scope, desired, args, preferences):
+    def apply_scope(self, scope, desired, args, preferences, settings):
         staged = self.db.execute(
             "SELECT path, token, operation FROM staged WHERE scope = ?", (scope,)
         ).fetchall()
@@ -734,18 +708,13 @@ class Installation:
         if scope == "antigravity":
             preferences.apply()
         if scope in SETTINGS:
-            self.settings(scope, args.uninstall)
+            settings[scope].apply()
 
-    def record_profile(self, scope, args, preferences):
-        linked = False
-        if scope in SETTINGS:
-            settings = self.home / SETTINGS[scope]
-            linked = not self.view.blocked(settings) and self.view.link_target(settings) == (
-                self.repo / scope / settings.name
-            )
+    def record_profile(self, scope, args, preferences, settings):
+        owns_settings = scope in settings and settings[scope].load("owned")
         owns_skills = scope in SHARED_SKILL_USERS and installed_paths(self.db, "agent-skills")
         owns_preferences = scope == "antigravity" and preferences.load("owned")
-        if args.uninstall or not (linked or owns_skills or owns_preferences or installed_paths(self.db, scope)):
+        if args.uninstall or not (owns_settings or owns_skills or owns_preferences or installed_paths(self.db, scope)):
             self.db.execute("DELETE FROM profiles WHERE scope = ?", (scope,))
         else:
             self.db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)", (scope, args.profile))

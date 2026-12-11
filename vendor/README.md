@@ -1,0 +1,1 @@
+The installer uses TOML Kit to update Codex settings while preserving comments and TOML syntax. The checked-in files come from the [TOML Kit 0.15.3 wheel](https://pypi.org/project/tomlkit/0.15.3/#files), SHA-256 `a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1`. The wheel contains the MIT license in its distribution metadata. A copy is in `tomlkit/LICENSE`.
