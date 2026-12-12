@@ -51,20 +51,13 @@ def arguments():
         epilog="Detect ~/.gemini/antigravity-cli, ~/.claude and ~/.codex by default. "
                "Also recognize ~/.agents as Codex when Antigravity is absent.",
     )
-    parser.add_argument("--profile", choices=PROFILES,
-                        help="instruction profile (required for installation)")
+    parser.add_argument("--profile", choices=PROFILES, required=True,
+                        help="instruction profile")
     for name in HARNESSES:
         parser.add_argument(f"--{name}", action="store_true",
                             help=f"select {name} explicitly")
     parser.add_argument("--dry-run", action="store_true", help="preview changes")
-    parser.add_argument("--uninstall", action="store_true",
-                        help="remove installed files and unmodified managed settings")
-    args = parser.parse_args()
-    if args.uninstall and args.profile:
-        parser.error("--uninstall does not take a --profile")
-    if not args.uninstall and args.profile is None:
-        parser.error("installation requires --profile pony or --profile antithesis")
-    return args
+    return parser.parse_args()
 
 
 def entry_info(path):
@@ -422,7 +415,7 @@ class Installation:
         self.dry_run = dry_run
         self.view = DestinationView(home)
 
-    def legacy_sources(self, scope, uninstall=False):
+    def legacy_sources(self, scope):
         items = {}
         if scope in ("shared", "claude", "codex"):
             items[INSTRUCTIONS[scope]] = [self.repo / "AGENTS.md", self.repo / "CLAUDE.md"]
@@ -436,7 +429,7 @@ class Installation:
                     target = self.view.link_target(entry)
                     source = self.repo / "skills"
                     if target and under(target, source) and (
-                        target == source / entry.name or uninstall or not target.exists()
+                        target == source / entry.name or not target.exists()
                     ):
                         items[SKILLS[scope] / entry.name] = [target]
         return items
@@ -451,8 +444,8 @@ class Installation:
         else:
             path.unlink()
 
-    def drop_legacy_links(self, scope, uninstall):
-        for rel, sources in self.legacy_sources(scope, uninstall).items():
+    def drop_legacy_links(self, scope):
+        for rel, sources in self.legacy_sources(scope).items():
             dest = self.home / rel
             if not self.view.blocked(dest) and self.view.link_target(dest) in sources:
                 self.remove(dest)
@@ -632,7 +625,7 @@ class Installation:
                 profile = "pony"
             else:
                 continue
-            if not args.uninstall and profile != args.profile:
+            if profile != args.profile:
                 conflict = True
             peers.add(name)
         if conflict:
@@ -644,27 +637,21 @@ class Installation:
         peers = self.check_selection(names, args)
         batches = {name: [name] for name in names}
         consumers = [name for name in names if name in SHARED_SKILL_USERS]
-        if args.uninstall:
-            if consumers and not SHARED_SKILL_USERS.intersection(peers):
-                batches[consumers[-1]].append("agent-skills")
-            if not peers:
-                batches[names[-1]].append("shared")
-        else:
-            if consumers:
-                batches[consumers[0]].insert(0, "agent-skills")
-            batches[names[0]].insert(0, "shared")
+        if consumers:
+            batches[consumers[0]].insert(0, "agent-skills")
+        batches[names[0]].insert(0, "shared")
         preferences = None
         if "antigravity" in names:
-            preferences = antigravity_settings.Preferences(self, args.uninstall)
-        assets = [] if args.uninstall else tracked_assets(self.repo, names)
-        settings = {name: HarnessSettings(self, name, SETTINGS[name], args.uninstall)
+            preferences = antigravity_settings.Preferences(self)
+        assets = tracked_assets(self.repo, names)
+        settings = {name: HarnessSettings(self, name, SETTINGS[name])
                     for name in names if name in SETTINGS}
         layouts = {}
         for scope in (scope for batch in batches.values() for scope in batch):
-            desired = {} if args.uninstall else desired_files(self.repo, args.profile, scope, assets, temporary)
-            if not args.uninstall and scope in INSTRUCTIONS and not desired[INSTRUCTIONS[scope]].is_file():
+            desired = desired_files(self.repo, args.profile, scope, assets, temporary)
+            if scope in INSTRUCTIONS and not desired[INSTRUCTIONS[scope]].is_file():
                 raise ValueError(f"Missing instruction file: {desired[INSTRUCTIONS[scope]]}")
-            if not args.uninstall and scope == "antigravity" and not desired[MANIFEST].is_file():
+            if scope == "antigravity" and not desired[MANIFEST].is_file():
                 raise ValueError(f"Missing manifest: {desired[MANIFEST]}")
             layouts[scope] = desired
         with self.db:
@@ -674,16 +661,15 @@ class Installation:
             for table in ("files", "staged"):
                 self.db.execute(f"UPDATE {table} SET scope = 'agent-skills' "
                                 "WHERE scope = 'codex' AND path GLOB '.agents/skills/*'")
-        if not args.uninstall:
-            # A crash can leave the instruction copies on different
-            # profiles. A targeted retry must include any unfinished peer.
-            with self.db:
-                self.db.execute("BEGIN")
-                self.db.executemany(
-                    "INSERT INTO profiles VALUES (?, NULL) "
-                    "ON CONFLICT(scope) DO UPDATE SET profile = NULL WHERE profile IS NOT ?",
-                    [(name, args.profile) for name in names],
-                )
+        # A crash can leave the instruction copies on different
+        # profiles. A targeted retry must include any unfinished peer.
+        with self.db:
+            self.db.execute("BEGIN")
+            self.db.executemany(
+                "INSERT INTO profiles VALUES (?, NULL) "
+                "ON CONFLICT(scope) DO UPDATE SET profile = NULL WHERE profile IS NOT ?",
+                [(name, args.profile) for name in names],
+            )
         for name, scopes in batches.items():
             for scope in scopes:
                 self.apply_scope(scope, layouts[scope], args, preferences, settings)
@@ -696,10 +682,9 @@ class Installation:
         for path, token, operation in staged:
             self.finish_staged(scope, Path(path), token, operation)
         print(f"{scope}:")
-        self.drop_legacy_links(scope, args.uninstall)
+        self.drop_legacy_links(scope)
         self.remove_obsolete(scope, desired)
-        if not args.uninstall:
-            self.copy(scope, desired, args.profile)
+        self.copy(scope, desired, args.profile)
         if scope == "antigravity":
             preferences.apply()
         if scope in SETTINGS:
@@ -709,7 +694,7 @@ class Installation:
         owns_settings = scope in settings and settings[scope].load("owned")
         owns_skills = scope in SHARED_SKILL_USERS and installed_paths(self.db, "agent-skills")
         owns_preferences = scope == "antigravity" and preferences.load("owned")
-        if args.uninstall or not (owns_settings or owns_skills or owns_preferences or installed_paths(self.db, scope)):
+        if not (owns_settings or owns_skills or owns_preferences or installed_paths(self.db, scope)):
             self.db.execute("DELETE FROM profiles WHERE scope = ?", (scope,))
         else:
             self.db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)", (scope, args.profile))

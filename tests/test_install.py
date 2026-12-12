@@ -121,18 +121,17 @@ class InstallerTest(unittest.TestCase):
             link(self.home / ".claude" / name, self.repo / source, True)
 
     def test_cli_validates_before_writing(self):
-        for args in ((), ("--profile",), ("--profile", "other"), ("--misspelled",)):
+        for args in ((), ("--profile",), ("--profile", "other"), ("--misspelled", "--profile", "pony")):
             for flags in ((), ("--dry-run",)):
                 with self.subTest(args=args, flags=flags):
                     output = self.cli("--claude", *flags, *args, success=False)
                     self.assertIn(args[0] if args else "--profile", output)
                     self.assertEqual(snapshot(self.home), {})
         help_text = self.cli("--help")
+        self.assertNotIn("[--profile", help_text)
         for term in ("--profile", "--antigravity", "pony", "antithesis", "~/.claude",
                      "~/.codex", "~/.agents", "~/.gemini/antigravity-cli"):
             self.assertIn(term, help_text.replace("-\n", "-"))
-        self.cli("--uninstall")
-        self.assertEqual(snapshot(self.home), {})
 
     def test_harness_detection(self):
         for marker in (".claude", ".codex", ".agents", ".gemini/antigravity-cli"):
@@ -176,13 +175,8 @@ class InstallerTest(unittest.TestCase):
         self.cli("--profile", "antithesis")
         self.assertEqual((self.home / ANTIGRAVITY_INSTRUCTIONS).read_bytes(), b"New instructions")
         self.assertFalse((self.home / ".codex").exists())
-        self.cli("--uninstall")
-        for path in (manifest, self.home / SHARED, self.home / ANTIGRAVITY_INSTRUCTIONS,
-                     paths[0] / "one/SKILL.md"):
-            self.assertFalse(os.path.lexists(path), path)
 
-    def test_last_shared_skill_consumer_and_last_profile_consumer(self):
-        instructions = {**INSTRUCTIONS, "antigravity": ANTIGRAVITY_INSTRUCTIONS}
+    def test_codex_and_antigravity_refresh_shared_skills(self):
         for first, second in (("codex", "antigravity"), ("antigravity", "codex")):
             with self.subTest(first=first):
                 self.fresh_home(first)
@@ -195,21 +189,11 @@ class InstallerTest(unittest.TestCase):
                 source.write_bytes(first.encode())
                 self.cli("--profile", "pony", f"--{first}")
                 self.assertEqual(skill.read_bytes(), first.encode())
-                self.cli("--uninstall", f"--{first}")
-                self.assertFalse(os.path.lexists(self.home / instructions[first]))
-                self.assertTrue((self.home / instructions[second]).is_file())
-                self.assertEqual(skill.read_bytes(), first.encode())
-
                 source.write_bytes(second.encode())
                 self.cli("--profile", "pony", f"--{second}")
                 self.assertEqual(skill.read_bytes(), second.encode())
-                self.cli("--uninstall", f"--{second}")
-                self.assertFalse(os.path.lexists(skill))
-                self.assertFalse(os.path.lexists(self.home / instructions[second]))
                 self.assertTrue((self.home / SKILLS["claude"] / "one/SKILL.md").is_file())
                 self.assertEqual((self.home / SHARED).read_bytes(), self.profile("pony").read_bytes())
-                self.cli("--uninstall", "--claude")
-                self.assertFalse(os.path.lexists(self.home / SHARED))
                 self.assertEqual(foreign.read_bytes(), b"local")
 
     def test_switch_requires_every_conflicting_peer(self):
@@ -241,7 +225,7 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual((self.home / rel).read_bytes(), b"Recovery profile")
         self.assertFalse(list(self.home.rglob(".agent-install-*")))
 
-    def test_legacy_codex_skill_is_preserved_for_codex_after_antigravity_uninstall(self):
+    def test_antigravity_adopts_legacy_codex_skills(self):
         skill = self.home / SKILLS["codex"] / "one"
         link(skill, self.repo / "skills/one", directory=True)
         before = snapshot(self.home)
@@ -249,12 +233,13 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(snapshot(self.home), before)
         self.cli("--profile", "pony", "--antigravity")
         self.assertFalse(skill.is_symlink())
-        self.cli("--uninstall", "--antigravity")
         self.assertEqual((skill / "SKILL.md").read_bytes(), b"one")
         self.assertEqual((self.home / SHARED).read_bytes(), self.profile("pony").read_bytes())
-        self.cli("--uninstall", "--codex")
-        self.assertFalse(os.path.lexists(skill))
-        self.assertFalse(os.path.lexists(self.home / SHARED))
+
+        before = snapshot(self.home)
+        error = self.cli("--profile", "antithesis", "--antigravity", success=False)
+        self.assertIn("--codex", error)
+        self.assertEqual(snapshot(self.home), before)
 
     def test_old_codex_skill_ownership_and_interrupted_copy(self):
         owned = Path(".agents/skills/one/SKILL.md")
@@ -284,11 +269,6 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse(temporary.exists())
         self.assertEqual((self.home / owned).read_bytes(), b"one")
         self.assertEqual((self.home / staged).read_bytes(), bytes(range(256)))
-        self.cli("--uninstall", "--codex")
-        self.assertEqual((self.home / staged).read_bytes(), bytes(range(256)))
-        self.cli("--uninstall", "--antigravity")
-        for path in (owned, staged):
-            self.assertFalse(os.path.lexists(self.home / path))
 
     def test_antigravity_preserves_existing_instructions_manifest_and_preferences(self):
         local_paths = (ANTIGRAVITY_INSTRUCTIONS, ANTIGRAVITY_MANIFEST, ".gemini/config/rules/local.md")
@@ -298,16 +278,15 @@ class InstallerTest(unittest.TestCase):
         write(settings, json.dumps(local).encode())
         for rel in local_paths:
             write(self.home / rel, rel.encode())
-        for args in (("--profile", "antithesis", "--antigravity"), ("--profile", "pony"), ("--uninstall",)):
+        for args in (("--profile", "antithesis", "--antigravity"), ("--profile", "pony")):
             self.cli(*args)
-            self.assertEqual((self.home / SKILLS["codex"] / "one/SKILL.md").is_file(), "--uninstall" not in args)
+            self.assertTrue((self.home / SKILLS["codex"] / "one/SKILL.md").is_file())
             self.assertFalse((self.home / ".codex").exists())
-            expected = local if "--uninstall" in args else {
+            expected = {
                 **local, "toolPermission": "always-proceed", "allowNonWorkspaceAccess": True}
             self.assertEqual(json.loads(settings.read_bytes()), expected)
-            if "--uninstall" not in args:
-                with closing(sqlite3.connect(self.home / ".agent-config-install.sqlite3")) as db:
-                    self.assertNotIn(private_workspace, "\n".join(db.iterdump()))
+            with closing(sqlite3.connect(self.home / ".agent-config-install.sqlite3")) as db:
+                self.assertNotIn(private_workspace, "\n".join(db.iterdump()))
             for rel in local_paths:
                 self.assertEqual((self.home / rel).read_bytes(), rel.encode())
 
@@ -329,10 +308,8 @@ class InstallerTest(unittest.TestCase):
         self.assertTrue(settings.is_file())
         conflict = self.cli("--claude", "--profile", "antithesis", success=False)
         self.assertIn("--antigravity", conflict)
-        self.cli("--antigravity", "--uninstall")
-        self.assertTrue(settings.parent.is_dir())
-        self.assertFalse(settings.exists())
-        self.cli("--claude", "--profile", "antithesis")
+        self.cli("--antigravity", "--claude", "--profile", "antithesis")
+        self.assertEqual((self.home / SHARED).read_bytes(), self.profile("antithesis").read_bytes())
 
     def test_antigravity_preserves_json_number_precision(self):
         settings = self.home / ANTIGRAVITY_SETTINGS
@@ -343,15 +320,17 @@ class InstallerTest(unittest.TestCase):
         expected = json.loads(raw, parse_float=decimal.Decimal, parse_int=str)
         write(settings, raw)
         (self.repo / "antigravity/settings.json").write_bytes(b'{"scale":2}')
-        for operation, args in (("install", ("--profile", "pony")), ("uninstall", ("--uninstall",))):
-            with self.subTest(operation=operation):
-                self.cli("--antigravity", *args)
+        for phase in ("install", "retire"):
+            with self.subTest(phase=phase):
+                if phase == "retire":
+                    (self.repo / "antigravity/settings.json").write_bytes(b"{}")
+                self.cli("--antigravity", "--profile", "pony")
                 data = settings.read_bytes()
                 self.assertRegex(data, rb'"large"\s*:\s*' + large + rb'\s*[,}]')
                 self.assertRegex(data, rb'"zero"\s*:\s*-0\s*[,}]')
                 actual = json.loads(data, parse_float=decimal.Decimal, parse_int=str)
                 self.assertEqual(actual["local"], expected["local"])
-                self.assertEqual(actual["scale"], "2" if operation == "install" else expected["scale"])
+                self.assertEqual(actual["scale"], "2" if phase == "install" else expected["scale"])
 
     def test_antigravity_preserves_deeply_nested_preferences(self):
         settings = self.home / ANTIGRAVITY_SETTINGS
@@ -362,7 +341,8 @@ class InstallerTest(unittest.TestCase):
         installed = json.loads(settings.read_bytes())
         self.assertEqual(installed["toolPermission"], "always-proceed")
         self.assertEqual(json.dumps(installed["local"], separators=(",", ":")).encode(), local)
-        self.cli("--antigravity", "--uninstall")
+        (self.repo / "antigravity/settings.json").write_bytes(b"{}")
+        self.cli("--antigravity", "--profile", "pony")
         restored = json.loads(settings.read_bytes())
         self.assertEqual(json.dumps(restored["local"], separators=(",", ":")).encode(), local)
         self.assertEqual(json.dumps(restored["toolPermission"], separators=(",", ":")).encode(), original)
@@ -372,7 +352,8 @@ class InstallerTest(unittest.TestCase):
         self.cli("--antigravity", "--profile", "pony")
         self.assertTrue(json.loads(settings.read_bytes()))
         settings.write_bytes(b"{}")
-        self.cli("--antigravity", "--uninstall")
+        (self.repo / "antigravity/settings.json").write_bytes(b"{}")
+        self.cli("--antigravity", "--profile", "pony")
         self.assertTrue(settings.is_file())
         self.assertEqual(json.loads(settings.read_bytes()), {})
 
@@ -391,29 +372,22 @@ class InstallerTest(unittest.TestCase):
         source.write_text('{"allowNonWorkspaceAccess":true}', encoding="utf-8")
         self.cli(*args)
         self.assertEqual(json.loads(settings.read_bytes()), {**expected, "toolPermission": "local edit"})
-        self.cli("--antigravity", "--uninstall")
+        (self.repo / "antigravity/settings.json").write_bytes(b"{}")
+        self.cli("--antigravity", "--profile", "pony")
         self.assertEqual(json.loads(settings.read_bytes()), {"toolPermission": "local edit", "theme": "dark"})
 
-    def test_antigravity_retirement_and_uninstall_preserve_local_edits(self):
+    def test_antigravity_preference_retirement_preserves_local_edits(self):
         source = self.repo / "antigravity/settings.json"
-        original = source.read_bytes()
-        for operation in ("retire", "uninstall"):
-            with self.subTest(operation=operation):
-                self.fresh_home(operation)
-                source.write_bytes(original)
-                settings = self.home / ANTIGRAVITY_SETTINGS
-                write(settings, b'{"toolPermission":"ask","allowNonWorkspaceAccess":false}')
-                self.cli("--antigravity", "--profile", "pony")
-                self.assertIs(json.loads(settings.read_bytes())["allowNonWorkspaceAccess"], True)
-                settings.write_bytes(b'{"allowNonWorkspaceAccess":1}')
-                if operation == "retire":
-                    source.write_bytes(b"{}")
-                    self.cli("--antigravity", "--profile", "pony")
-                else:
-                    self.cli("--antigravity", "--uninstall")
-                actual = json.loads(settings.read_bytes())
-                self.assertEqual(actual, {"allowNonWorkspaceAccess": 1})
-                self.assertIs(type(actual["allowNonWorkspaceAccess"]), int)
+        settings = self.home / ANTIGRAVITY_SETTINGS
+        write(settings, b'{"toolPermission":"ask","allowNonWorkspaceAccess":false}')
+        self.cli("--antigravity", "--profile", "pony")
+        self.assertIs(json.loads(settings.read_bytes())["allowNonWorkspaceAccess"], True)
+        settings.write_bytes(b'{"allowNonWorkspaceAccess":1}')
+        source.write_bytes(b"{}")
+        self.cli("--antigravity", "--profile", "pony")
+        actual = json.loads(settings.read_bytes())
+        self.assertEqual(actual, {"allowNonWorkspaceAccess": 1})
+        self.assertIs(type(actual["allowNonWorkspaceAccess"]), int)
 
     def test_antigravity_settings_file_and_marker_ownership(self):
         cases = ("fresh", "existing marker", "existing file", "new sibling",
@@ -422,6 +396,7 @@ class InstallerTest(unittest.TestCase):
             with self.subTest(case=case):
                 self.fresh_home(case)
                 settings = self.home / ANTIGRAVITY_SETTINGS
+                shutil.copyfile(ROOT / "antigravity/settings.json", self.repo / "antigravity/settings.json")
                 if case == "existing marker":
                     settings.parent.mkdir(parents=True)
                 if case == "existing file":
@@ -442,7 +417,8 @@ class InstallerTest(unittest.TestCase):
                     original = settings.stat()
                     os.utime(settings, ns=(original.st_atime_ns, original.st_mtime_ns - 5_000_000_000))
                     self.assertNotEqual(settings.stat().st_mtime_ns, original.st_mtime_ns)
-                self.preview_preferences_and_apply(settings, "--antigravity", "--uninstall")
+                (self.repo / "antigravity/settings.json").write_bytes(b"{}")
+                self.preview_preferences_and_apply(settings, "--antigravity", "--profile", "pony")
                 self.assertEqual(settings.parent.exists(), case != "fresh")
                 self.assertEqual(settings.exists(), case in ("existing file", "new preference", "replacement", "touched"))
                 if case in ("existing file", "replacement", "touched"):
@@ -459,6 +435,7 @@ class InstallerTest(unittest.TestCase):
             with self.subTest(replacement=replacement, reinstall=reinstall):
                 self.fresh_home(f"{replacement}-{reinstall}")
                 settings = self.home / ANTIGRAVITY_SETTINGS
+                shutil.copyfile(ROOT / "antigravity/settings.json", self.repo / "antigravity/settings.json")
                 self.cli(*args)
                 moved = self.root / f"original-{replacement}-{reinstall}"
                 settings.parent.rename(moved)
@@ -470,7 +447,8 @@ class InstallerTest(unittest.TestCase):
                 before = snapshot(settings.parent)
                 if reinstall:
                     self.cli(*args)
-                self.cli("--antigravity", "--uninstall")
+                (self.repo / "antigravity/settings.json").write_bytes(b"{}")
+                self.cli("--antigravity", "--profile", "pony")
                 self.assertTrue(settings.parent.is_dir())
                 self.assertEqual(snapshot(settings.parent), before)
                 self.assertEqual(json.loads((moved / settings.name).read_bytes()),
@@ -516,11 +494,13 @@ runpy.run_path("install.py", run_name="__main__")
         self.assertEqual(alias.read_bytes(), private)
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(settings.stat().st_mode), 0o600)
-        self.cli("--antigravity", "--uninstall")
+        (self.repo / "antigravity/settings.json").write_bytes(b"{}")
+        self.cli("--antigravity", "--profile", "pony")
         self.assertEqual(json.loads(settings.read_bytes()), json.loads(private))
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(settings.stat().st_mode), 0o600)
             settings.unlink()
+            shutil.copyfile(ROOT / "antigravity/settings.json", self.repo / "antigravity/settings.json")
             self.cli("--antigravity", "--profile", "pony")
             self.assertEqual(stat.S_IMODE(settings.stat().st_mode), 0o600)
 
@@ -540,9 +520,6 @@ runpy.run_path("install.py", run_name="__main__")
                     self.assertIn(str(path), error)
                     self.assertEqual(snapshot(self.home), before)
             path.write_bytes(original)
-        source.unlink()
-        self.cli("--antigravity", "--uninstall")
-        self.assertEqual(json.loads(settings.read_bytes()), {"toolPermission": "ask"})
 
     def test_antigravity_preferences_skip_redirects_and_retain_owned_values_for_retry(self):
         for where in ("file", "parent"):
@@ -552,6 +529,7 @@ runpy.run_path("install.py", run_name="__main__")
                     self.fresh_home(name)
                     settings = self.home / ANTIGRAVITY_SETTINGS
                     args = ("--antigravity", "--profile", "pony")
+                    shutil.copyfile(ROOT / "antigravity/settings.json", self.repo / "antigravity/settings.json")
                     if owned:
                         write(settings, b'{"toolPermission":"ask"}')
                         self.cli(*args)
@@ -565,18 +543,18 @@ runpy.run_path("install.py", run_name="__main__")
                     link(target, external, directory=where == "parent")
                     if owned:
                         before = snapshot(self.home)
-                        self.cli("--antigravity", "--uninstall", success=False)
+                        self.cli(*args, success=False)
                         self.assertEqual(snapshot(self.home), before)
                     else:
                         self.assertIn(str(settings), self.cli(*args))
                         self.assertTrue((self.home / ANTIGRAVITY_INSTRUCTIONS).is_file())
-                        self.cli("--antigravity", "--uninstall")
                     self.assertTrue(target.is_symlink())
                     self.assertEqual(sentinel.read_bytes(), b'{"theme":"external"}')
                     if owned:
                         target.unlink()
                         saved.rename(target)
-                        self.cli("--antigravity", "--uninstall")
+                        (self.repo / "antigravity/settings.json").write_bytes(b"{}")
+                        self.cli("--antigravity", "--profile", "pony")
                         self.assertEqual(json.loads(settings.read_bytes()), {"toolPermission": "ask"})
 
     def test_antigravity_recovers_preference_ownership_after_interrupted_publication(self):
@@ -585,6 +563,7 @@ runpy.run_path("install.py", run_name="__main__")
             for phase in ("before", "after"):
                 with self.subTest(case=case, phase=phase):
                     self.fresh_home(f"{case}-{phase}")
+                    shutil.copyfile(ROOT / "antigravity/settings.json", self.repo / "antigravity/settings.json")
                     settings = self.home / ANTIGRAVITY_SETTINGS
                     if case == "changed preference":
                         write(settings, b'{"toolPermission":"original"}')
@@ -596,7 +575,8 @@ runpy.run_path("install.py", run_name="__main__")
                     self.assertEqual(snapshot(self.home), before)
                     self.cli(*args)
                     self.assertEqual(json.loads(settings.read_bytes())["toolPermission"], "always-proceed")
-                    self.cli("--antigravity", "--uninstall")
+                    (self.repo / "antigravity/settings.json").write_bytes(b"{}")
+                    self.cli("--antigravity", "--profile", "pony")
                     if case == "fresh":
                         self.assertFalse(settings.parent.exists())
                     else:
@@ -608,16 +588,18 @@ runpy.run_path("install.py", run_name="__main__")
         self.cli("--antigravity", "--profile", "pony")
         receipts = list(settings.parent.glob(".agent-config-*"))
         self.assertEqual(len(receipts), 1)
-        result = self.fault_at_removal("after", receipts[0], "--antigravity", "--uninstall")
+        (self.repo / "antigravity/settings.json").write_bytes(b"{}")
+        result = self.fault_at_removal("after", receipts[0], "--antigravity", "--profile", "pony")
         self.assertEqual(result.returncode, 73, result.stdout + result.stderr)
-        self.cli("--antigravity", "--uninstall")
+        self.cli("--antigravity", "--profile", "pony")
         self.assertFalse(settings.parent.exists())
         self.assertFalse(list(settings.parent.parent.rglob(".agent-install-*")))
 
     def test_antigravity_retries_interrupted_settings_removal_with_replacement(self):
         settings = self.home / ANTIGRAVITY_SETTINGS
-        args = ("--antigravity", "--uninstall")
-        self.cli("--antigravity", "--profile", "pony")
+        args = ("--antigravity", "--profile", "pony")
+        self.cli(*args)
+        (self.repo / "antigravity/settings.json").write_bytes(b"{}")
         result = self.fault_at_removal("after", ANTIGRAVITY_SETTINGS, *args)
         self.assertEqual(result.returncode, 73, result.stdout + result.stderr)
         self.assertFalse(settings.exists())
@@ -670,11 +652,6 @@ runpy.run_path("install.py", run_name="__main__")
                 self.assertEqual(b"".join(bodies), content)
                 self.assertEqual(foreign.read_bytes(), b"user rule")
 
-        profile.write_bytes(boundary + b"!")
-        self.cli("--antigravity", "--profile", "pony")
-        self.cli("--antigravity", "--uninstall")
-        self.assertEqual(set(rules_dir.glob("*.md")), {foreign})
-        self.assertFalse(os.path.lexists(primary))
 
     def test_unrepresentable_sections_preserve_installed_profile(self):
         flags = ("--antigravity", "--claude", "--codex")
@@ -823,9 +800,7 @@ runpy.run_path("install.py", run_name="__main__")
             self.commit(f"Update {name} settings")
             self.cli(*args)
             self.assertEqual(path.read_bytes(), canonical)
-            self.cli("--uninstall", f"--{name}")
             self.assertEqual(backup.read_bytes(), local)
-            self.assertEqual(path.read_bytes(), canonical)
 
     def test_failed_migration_backup_keeps_live_settings(self):
         path = self.home / SETTINGS["claude"]
@@ -931,9 +906,8 @@ runpy.run_path("install.py", run_name="__main__")
             self.cli("--profile", "pony", f"--{name}")
             self.assertFalse(path.is_symlink())
             self.assertEqual(path.read_bytes(), (self.repo / name / path.name).read_bytes())
-            self.cli("--uninstall", f"--{name}")
-            self.assertEqual(path.read_bytes(), (self.repo / name / path.name).read_bytes())
-            path.unlink()
+            self.fresh_home(f"{name}-foreign")
+            path = self.home / rel
             foreign = self.root / f"{name}-personal"
             link(path, foreign)
             self.cli("--profile", "pony", f"--{name}")
@@ -975,22 +949,18 @@ runpy.run_path("install.py", run_name="__main__")
         if reaches_template:
             self.assertEqual(dest.read_bytes(), source.read_bytes())
 
-    def test_uninstall_before_adoption_and_matching_settings(self):
+    def test_matching_hard_link_detaches_without_a_backup(self):
         for name, rel in SETTINGS.items():
             path = self.home / rel
             source = self.repo / name / path.name
-            write(path, b"mine")
-            self.cli("--uninstall", f"--{name}")
-            self.assertEqual(path.read_bytes(), b"mine")
-            self.assertEqual(list(path.parent.glob(path.name + ".pre-install-*")), [])
-            path.unlink()
+            path.parent.mkdir(parents=True, exist_ok=True)
             os.link(source, path)
             self.cli("--profile", "pony", f"--{name}")
             self.assertFalse(path.samefile(source))
             self.assertEqual(path.read_bytes(), source.read_bytes())
             self.assertEqual(list(path.parent.glob(path.name + ".pre-install-*")), [])
 
-    def test_dry_run_reports_install_refresh_and_uninstall(self):
+    def test_dry_run_reports_install_and_refresh(self):
         args = ("--profile", "antithesis", "--codex")
         output = self.cli(*args, "--dry-run")
         instruction = self.home / INSTRUCTIONS["codex"]
@@ -1006,9 +976,6 @@ runpy.run_path("install.py", run_name="__main__")
         self.assertIn(f"remove: {dest / 'two/tool.py'}", refresh)
         source = self.repo / "skills/three/SKILL.md"
         self.assertIn(f"copy: {source} -> {dest / 'three/SKILL.md'}", refresh)
-        self.assertEqual(snapshot(self.home), before)
-        uninstall = self.cli("--codex", "--uninstall", "--dry-run")
-        self.assertIn(f"remove: {instruction}", uninstall)
         self.assertEqual(snapshot(self.home), before)
 
     def test_single_harness_profile_switch(self):
@@ -1035,13 +1002,7 @@ runpy.run_path("install.py", run_name="__main__")
                 self.cli("--profile", "pony", "--claude", "--codex")
                 for rel in (SHARED, *INSTRUCTIONS.values()):
                     self.assertEqual((self.home / rel).read_bytes(), self.profile("pony").read_bytes())
-                self.cli("--uninstall", f"--{name}")
-                self.assertFalse((self.home / INSTRUCTIONS[name]).exists())
-                self.assertEqual((self.home / SHARED).read_bytes(), self.profile("pony").read_bytes())
-                self.assertEqual((self.home / INSTRUCTIONS[other]).read_bytes(), self.profile("pony").read_bytes())
                 self.assertEqual(peer_skill.read_bytes(), b"one")
-                self.cli("--uninstall", f"--{other}")
-                self.assertFalse((self.home / SHARED).exists())
 
     def test_migrating_legacy_links(self):
         self.legacy_install()
@@ -1156,32 +1117,21 @@ runpy.run_path("install.py", run_name="__main__")
                     self.assertIn(flag, output)
                 self.assertEqual(snapshot(self.home), before)
 
-    def test_partial_uninstall_with_a_legacy_peer(self):
+    def test_targeted_install_migrates_only_selected_legacy_harness(self):
         for name, other in (("claude", "codex"), ("codex", "claude")):
-            for migrate in (False, True):
-                with self.subTest(first=name, migrate=migrate):
-                    self.fresh_home(f"{name}-{migrate}")
-                    self.legacy_install()
-                    if migrate:
-                        before = snapshot(self.home)
-                        output = self.cli("--profile", "antithesis", f"--{name}", success=False)
-                        self.assertIn("--claude", output)
-                        self.assertIn("--codex", output)
-                        self.assertEqual(snapshot(self.home), before)
-                        self.cli("--profile", "pony", f"--{name}")
-                        self.assertFalse((self.home / INSTRUCTIONS[name]).is_symlink())
-                        self.assertTrue((self.home / INSTRUCTIONS[other]).is_symlink())
-                    self.cli("--uninstall", f"--{name}")
-                    self.assertEqual((self.home / SETTINGS[name]).exists(), migrate)
-                    for rel in (INSTRUCTIONS[name], f"{SKILLS[name]}/retired"):
-                        self.assertFalse(os.path.lexists(self.home / rel), rel)
-                    self.assertTrue(os.path.lexists(self.home / SHARED))
-                    for rel in (INSTRUCTIONS[other], SETTINGS[other], f"{SKILLS[other]}/one"):
-                        self.assertTrue((self.home / rel).is_symlink(), rel)
-                    self.cli("--uninstall", f"--{other}")
-                    for rel in (SHARED, INSTRUCTIONS[other], SETTINGS[other],
-                                f"{SKILLS[other]}/retired", ".claude/hooks", ".claude/environments"):
-                        self.assertFalse(os.path.lexists(self.home / rel), rel)
+            with self.subTest(selected=name):
+                self.fresh_home(name)
+                self.legacy_install()
+                before = snapshot(self.home)
+                error = self.cli("--profile", "antithesis", f"--{name}", success=False)
+                self.assertIn("--claude", error)
+                self.assertIn("--codex", error)
+                self.assertEqual(snapshot(self.home), before)
+                self.cli("--profile", "pony", f"--{name}")
+                self.assertFalse((self.home / INSTRUCTIONS[name]).is_symlink())
+                self.assertEqual((self.home / INSTRUCTIONS[name]).read_bytes(), self.profile("pony").read_bytes())
+                for rel in (INSTRUCTIONS[other], SETTINGS[other], f"{SKILLS[other]}/one"):
+                    self.assertTrue((self.home / rel).is_symlink(), rel)
 
     def test_first_install_collisions_and_stale_files(self):
         existing = {
@@ -1209,11 +1159,8 @@ runpy.run_path("install.py", run_name="__main__")
         self.cli("--profile", "pony", "--codex")
         self.assertFalse((self.home / ".agents/skills/one/assets/nested.bin").exists())
         self.assertTrue((self.home / ".claude/skills/one/assets/nested.bin").is_file())
-        self.cli("--uninstall")
         for rel, data in existing.items():
             self.assertEqual((self.home / rel).read_bytes(), data)
-        for dest in SKILLS.values():
-            self.assertFalse((self.home / dest / "two/tool.py").exists())
 
     def test_source_changes_between_file_and_directory(self):
         self.cli("--profile", "pony", "--claude", "--codex")
@@ -1239,7 +1186,7 @@ runpy.run_path("install.py", run_name="__main__")
         self.assertEqual(installed.read_bytes(), b"now a file")
 
     def test_preserve_redirected_destinations(self):
-        for operation in ("refresh", "stale", "uninstall"):
+        for operation in ("refresh", "stale"):
             for redirected in (".agents/skills", ".agents/skills/one/assets"):
                 with self.subTest(operation=operation, redirected=redirected):
                     self.fresh_home(f"{operation}-{Path(redirected).name}")
@@ -1260,10 +1207,7 @@ runpy.run_path("install.py", run_name="__main__")
                     if operation == "stale":
                         source.unlink()
                     self.git("add", "-A", "--", "skills")
-                    if operation == "uninstall":
-                        self.cli("--uninstall", "--codex")
-                    else:
-                        self.cli("--profile", "pony", "--codex")
+                    self.cli("--profile", "pony", "--codex")
                     self.assertEqual(snapshot(outside), before)
                     self.assertTrue(destination.is_symlink())
                     self.assertTrue(destination.samefile(outside))
@@ -1282,7 +1226,7 @@ runpy.run_path("install.py", run_name="__main__")
                 setting = Path(SETTINGS[name]).name
                 link(outside / setting, self.repo / name / setting)
                 before = snapshot(outside)
-                self.cli("--uninstall", f"--{name}")
+                self.cli("--profile", "pony", f"--{name}")
                 self.assertEqual(snapshot(outside), before)
                 self.assertTrue((self.home / f".{name}").is_symlink())
                 self.assertTrue((self.home / f".{name}").samefile(outside))
@@ -1293,8 +1237,7 @@ runpy.run_path("install.py", run_name="__main__")
         link(self.home / ".claude", external, True)
         self.cli("--claude", "--profile", "pony")
         self.cli("--codex", "--profile", "antithesis")
-        self.cli("--codex", "--uninstall")
-        self.assertFalse((self.home / SHARED).exists())
+        self.assertEqual((self.home / SHARED).read_bytes(), self.profile("antithesis").read_bytes())
 
     def interrupt_at_publication(self, phase, destination, *args):
         script = """
@@ -1326,7 +1269,10 @@ runpy.run_path("install.py", run_name="__main__")
 
     def test_first_publication_preserves_concurrent_local_file(self):
         self.interrupt_at_publication("collision", SHARED, "--profile", "pony", "--claude")
-        self.cli("--uninstall", "--claude")
+        self.assertEqual((self.home / SHARED).read_bytes(), b"local")
+
+        self.profile("pony").write_bytes(b"updated instructions")
+        self.cli("--profile", "pony", "--claude")
         self.assertEqual((self.home / SHARED).read_bytes(), b"local")
 
     def test_repair_after_interrupted_install(self):
@@ -1342,8 +1288,6 @@ runpy.run_path("install.py", run_name="__main__")
         self.cli("--profile", "pony", "--codex")
         self.assertEqual((self.home / SHARED).read_bytes(), b"updated after interruption")
         self.assertEqual((self.home / INSTRUCTIONS["codex"]).read_bytes(), b"updated after interruption")
-        self.cli("--uninstall", "--codex")
-        self.assertFalse(os.path.lexists(self.home / SHARED))
         self.assertEqual((self.home / ".agents/skills/one/SKILL.md").read_bytes(), b"local")
 
     def test_interrupted_first_copy_preserves_new_local_file(self):
@@ -1356,10 +1300,10 @@ runpy.run_path("install.py", run_name="__main__")
         self.assertEqual(path.read_bytes(), b"created after interruption")
         self.assertEqual((self.home / INSTRUCTIONS["codex"]).read_bytes(),
                          self.profile("pony").read_bytes())
-        self.cli("--uninstall", "--codex")
+
+        self.profile("pony").write_bytes(b"updated instructions")
+        self.cli(*args)
         self.assertEqual(path.read_bytes(), b"created after interruption")
-        files = {rel for rel, value in snapshot(path.parent).items() if value[0] == "file"}
-        self.assertEqual(files, {Path(path.name)})
 
     def test_interrupted_legacy_pony_migration_protects_shared_profile(self):
         self.legacy_install()
@@ -1391,31 +1335,15 @@ runpy.run_path("install.py", run_name="__main__")
         for rel in (SHARED, *INSTRUCTIONS.values()):
             self.assertEqual((self.home / rel).read_bytes(), self.profile("antithesis").read_bytes())
 
-    def test_targeted_uninstall_during_peer_profile_switch(self):
-        self.cli("--profile", "pony", "--claude", "--codex")
-        self.interrupt_at_publication("after", INSTRUCTIONS["claude"],
-                                      "--profile", "antithesis", "--claude", "--codex")
-        claude = snapshot(self.home / ".claude")
-        self.cli("--uninstall", "--codex")
-        self.assertEqual(snapshot(self.home / ".claude"), claude)
-        self.assertEqual((self.home / SHARED).read_bytes(), self.profile("antithesis").read_bytes())
-        for rel in (INSTRUCTIONS["codex"], SETTINGS["codex"], SKILLS["codex"] + "/one"):
-            self.assertFalse(os.path.lexists(self.home / rel), rel)
-        self.cli("--profile", "antithesis", "--claude")
-        self.assertEqual((self.home / INSTRUCTIONS["claude"]).read_bytes(),
-                         self.profile("antithesis").read_bytes())
-        self.cli("--uninstall", "--claude")
-        self.assertFalse(os.path.lexists(self.home / SHARED))
-
-    def test_uninstall_rejects_profile_before_writing(self):
+    def test_removed_uninstall_option_leaves_installed_files_in_place(self):
         self.cli("--profile", "pony", "--codex")
         before = snapshot(self.home)
-        for flags in ((), ("--dry-run",)):
-            with self.subTest(flags=flags):
-                output = self.cli("--uninstall", "--profile", "antithesis", *flags,
-                                  success=False)
-                for flag in ("--profile", "--uninstall"):
-                    self.assertIn(flag, output)
+        self.assertNotIn("--uninstall", self.cli("--help"))
+        for args in ((), ("--profile", "pony"), ("--profile", "pony", "--dry-run")):
+            with self.subTest(args=args):
+                error = self.cli("--codex", "--uninstall", *args, success=False)
+                if args:
+                    self.assertIn("unrecognized arguments: --uninstall", error)
                 self.assertEqual(snapshot(self.home), before)
 
     def test_symlinked_home(self):
@@ -1426,39 +1354,28 @@ runpy.run_path("install.py", run_name="__main__")
         for rel in (SHARED, INSTRUCTIONS["claude"]):
             self.assertEqual((real_home / rel).read_bytes(), self.profile("pony").read_bytes())
         self.assertFalse((real_home / SETTINGS["claude"]).is_symlink())
-        self.cli("--uninstall", "--claude")
-        for rel in (SHARED, INSTRUCTIONS["claude"], SETTINGS["claude"]):
-            self.assertFalse(os.path.lexists(real_home / rel), rel)
         self.assertTrue(self.home.is_symlink())
 
     def test_top_level_legacy_sources(self):
-        for migrate in (False, True):
-            with self.subTest(migrate=migrate):
-                self.fresh_home(f"top-level-{migrate}")
-                for rel in (SHARED, INSTRUCTIONS["claude"]):
-                    link(self.home / rel, self.repo / "CLAUDE.md")
-                settings = self.home / SETTINGS["claude"]
-                hooks = self.home / ".claude/hooks"
-                link(settings, self.repo / "settings.json")
-                link(hooks, self.repo / "hooks", True)
-                if migrate:
-                    self.cli("--profile", "pony", "--claude")
-                    for rel in (SHARED, INSTRUCTIONS["claude"]):
-                        self.assertFalse((self.home / rel).is_symlink())
-                        self.assertEqual((self.home / rel).read_bytes(),
-                                         self.profile("pony").read_bytes())
-                    self.assertFalse(settings.is_symlink())
-                    self.assertEqual(settings.read_bytes(), (self.repo / "claude/settings.json").read_bytes())
-                    self.assertFalse(hooks.is_symlink())
-                    self.assertEqual((hooks / "session-init.py").read_bytes(),
-                                     (self.repo / "claude/hooks/session-init.py").read_bytes())
-                self.cli("--uninstall", "--claude")
-                for path in (self.home / SHARED, self.home / INSTRUCTIONS["claude"],
-                             settings, hooks):
-                    self.assertFalse(os.path.lexists(path), path)
+        for rel in (SHARED, INSTRUCTIONS["claude"]):
+            link(self.home / rel, self.repo / "CLAUDE.md")
+        settings = self.home / SETTINGS["claude"]
+        hooks = self.home / ".claude/hooks"
+        link(settings, self.repo / "settings.json")
+        link(hooks, self.repo / "hooks", True)
+        self.cli("--profile", "pony", "--claude")
+        for rel in (SHARED, INSTRUCTIONS["claude"]):
+            self.assertFalse((self.home / rel).is_symlink())
+            self.assertEqual((self.home / rel).read_bytes(),
+                             self.profile("pony").read_bytes())
+        self.assertFalse(settings.is_symlink())
+        self.assertEqual(settings.read_bytes(), (self.repo / "claude/settings.json").read_bytes())
+        self.assertFalse(hooks.is_symlink())
+        self.assertEqual((hooks / "session-init.py").read_bytes(),
+                         (self.repo / "claude/hooks/session-init.py").read_bytes())
 
     def test_preserve_redirected_file(self):
-        for operation in ("refresh", "stale", "uninstall"):
+        for operation in ("refresh", "stale"):
             with self.subTest(operation=operation):
                 self.fresh_home(operation)
                 source = self.repo / "skills/one/SKILL.md"
@@ -1474,10 +1391,7 @@ runpy.run_path("install.py", run_name="__main__")
                 write(neighbor, b"local neighbor")
                 if operation == "stale":
                     self.git("rm", "-f", "--", "skills/one/SKILL.md")
-                if operation == "uninstall":
-                    self.cli("--uninstall", "--codex")
-                else:
-                    self.cli("--profile", "pony", "--codex")
+                self.cli("--profile", "pony", "--codex")
                 self.assertTrue(installed.is_symlink())
                 self.assertTrue(installed.samefile(outside))
                 self.assertEqual(outside.read_bytes(), b"foreign")
@@ -1547,33 +1461,8 @@ runpy.run_path("install.py", run_name="__main__")
         write(self.home / rel, b"new local file")
         self.cli(*args)
         self.assertEqual((self.home / rel).read_bytes(), b"new local file")
-        self.cli("--uninstall", "--codex")
-        self.assertEqual((self.home / rel).read_bytes(), b"new local file")
-        files = {path for path, value in snapshot((self.home / rel).parent).items()
-                 if value[0] == "file"}
-        self.assertEqual(files, {Path("tool.py")})
 
-    def test_failed_full_uninstall_keeps_shared_instructions(self):
-        self.cli("--profile", "pony", "--claude", "--codex")
-        result = self.fault_at_removal("deny", INSTRUCTIONS["claude"],
-                                       "--uninstall", "--claude", "--codex")
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("injected removal failure", result.stderr)
-        for rel in (SHARED, INSTRUCTIONS["claude"]):
-            self.assertEqual((self.home / rel).read_bytes(), self.profile("pony").read_bytes())
-        self.cli("--uninstall", "--claude", "--codex")
-        for rel in (SHARED, *INSTRUCTIONS.values()):
-            self.assertFalse(os.path.lexists(self.home / rel), rel)
-
-    def test_targeted_retry_after_first_harness_uninstalls(self):
-        self.cli("--profile", "pony", "--claude", "--codex")
-        result = self.fault_at_removal("deny", INSTRUCTIONS["codex"],
-                                       "--uninstall", "--claude", "--codex")
-        self.assertIn("injected removal failure", result.stderr)
-        self.assertFalse((self.home / INSTRUCTIONS["claude"]).exists())
-        self.cli("--uninstall", "--codex")
-        self.assertFalse((self.home / SHARED).exists())
-        self.cli("--profile", "antithesis", "--codex")
+        self.assertFalse(list((self.home / rel).parent.glob(".agent-install-*")))
 
     def test_targeted_retry_after_first_harness_switches_profile(self):
         self.cli("--profile", "pony", "--claude", "--codex")
@@ -1590,7 +1479,7 @@ runpy.run_path("install.py", run_name="__main__")
         with closing(sqlite3.connect(database)) as db:
             db.execute("UPDATE files SET kind = 'unknown' WHERE path = ?", (rel,))
             db.commit()
-        output = self.cli("--uninstall", "--codex", success=False)
+        output = self.cli("--profile", "pony", "--codex", success=False)
         self.assertIn(str(Path(rel)), output)
         self.assertIn("unknown", output)
         self.assertEqual((self.home / rel).read_bytes(), self.profile("pony").read_bytes())
@@ -1598,23 +1487,25 @@ runpy.run_path("install.py", run_name="__main__")
             self.assertEqual(db.execute("SELECT kind FROM files WHERE path = ?", (rel,)).fetchone(),
                              ("unknown",))
 
-    def test_retry_uninstall_after_inaccessible_managed_file(self):
+    def test_retry_stale_removal_after_inaccessible_managed_file(self):
         self.cli("--profile", "pony", "--codex")
         rel = Path(SKILLS["codex"]) / "one/assets/nested.bin"
-        result = self.fault_at_removal("metadata", rel, "--codex", "--uninstall")
+        self.git("rm", "--", "skills/one/assets/nested.bin")
+        result = self.fault_at_removal("metadata", rel, "--codex", "--profile", "pony")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("injected removal failure", result.stderr)
         self.assertEqual((self.home / rel).read_bytes(), bytes(range(256)))
-        self.cli("--codex", "--uninstall")
+        self.cli("--codex", "--profile", "pony")
         self.assertFalse(os.path.lexists(self.home / rel))
 
-    def test_uninstall_ownership_survives_failed_following_stat(self):
+    def test_stale_removal_ownership_survives_failed_following_stat(self):
         self.cli("--profile", "pony", "--codex")
         rel = Path(SKILLS["codex"]) / "one/assets/nested.bin"
-        result = self.fault_at_removal("follow-stat", rel, "--codex", "--uninstall")
+        self.git("rm", "--", "skills/one/assets/nested.bin")
+        result = self.fault_at_removal("follow-stat", rel, "--codex", "--profile", "pony")
         self.assertTrue(result.returncode == 0 or "injected removal failure" in result.stderr,
                         result.stdout + result.stderr)
-        self.cli("--codex", "--uninstall")
+        self.cli("--codex", "--profile", "pony")
         self.assertFalse(os.path.lexists(self.home / rel))
 
     def prepare_directory_replacement(self, name, args):
@@ -1659,9 +1550,6 @@ runpy.run_path("install.py", run_name="__main__")
                 if replace_with_local:
                     self.assertTrue(installed.is_dir())
                     self.assertEqual(list(installed.iterdir()), [])
-                    self.cli("--codex", "--uninstall")
-                    self.assertTrue(installed.is_dir())
-                    self.assertEqual(list(installed.iterdir()), [])
                 else:
                     self.assertEqual(installed.read_bytes(), b"new file")
 
@@ -1694,16 +1582,9 @@ runpy.run_path("install.py", run_name="__main__")
                     source = self.repo / "skills" / phase / "assets"
                     self.assertNotIn(f"copy: {source} -> {installed}", preview)
                     self.assertEqual(snapshot(self.home), before)
-                    uninstall = self.cli("--uninstall", "--codex", "--dry-run")
-                    self.assertIn(f"restore local files: {retained[0].parent} -> {installed}", uninstall)
-                    self.assertNotIn(f"remove: {installed.parent}",
-                                     [line.strip() for line in uninstall.splitlines()])
-                    self.assertEqual(snapshot(self.home), before)
                     self.cli(*args)
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual((installed / "arrived").read_bytes(), b"local child")
-                self.cli("--uninstall", "--codex")
                 self.assertEqual((installed / "arrived").read_bytes(), b"local child")
 
     def test_reinstall_only_republishes_changed_files(self):
@@ -1808,14 +1689,11 @@ runpy.run_path("install.py", run_name="__main__")
         write(outside / "nested.bin", b"external file")
         write(outside / "personal", b"personal")
         before = snapshot(outside)
-        for action in ("refresh", "stale", "uninstall"):
+        for action in ("refresh", "stale"):
             with self.subTest(action=action):
                 if action == "stale":
                     self.git("rm", "-f", "--", "skills/one/assets/nested.bin")
-                if action == "uninstall":
-                    self.cli("--uninstall", "--codex")
-                else:
-                    self.cli(*args)
+                self.cli(*args)
                 self.assertEqual(snapshot(outside), before)
                 self.assertEqual(junction.lstat().st_reparse_tag,
                                  stat.IO_REPARSE_TAG_MOUNT_POINT)
