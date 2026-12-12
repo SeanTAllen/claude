@@ -18,7 +18,7 @@ A suspected issue is none of the other two. It is not a parked decision and it i
 
 ## Decide what belongs in the work
 
-Include related fixes when doing so improves the PR. For a bug, use `/pony-debug` to find the cause and which callers it affects. If two callers fail because of the same parser bug and one change fixes both, fix the parser and test both callers.
+Include related fixes when doing so improves the PR. For a bug, use `/debug` to find the cause and which callers it affects. If two callers fail because of the same parser bug and one change fixes both, fix the parser and test both callers.
 
 Compare the proposed change with what happens today. If it makes something better without making anything worse, the PR can stand on its own. For example, if fixing the second caller requires an independent redesign and that caller still behaves as before, the fix for the first caller can stand. If the change makes an existing failure happen more often or on more inputs, fix that regression in this PR or narrow the change to avoid it.
 
@@ -51,7 +51,7 @@ Lock down each suspected issue. Default to direct verification; escalate when on
    - **Confirmed** — if you can already tell the remaining work is not worth tracking, record why and stop here for this finding. Otherwise, check its cause and reach.
    - **Not a problem** — discard it and record why. This is a real outcome, not a failure. It is the wrong issue caught before it ships.
    - **Needs more information** — dig until you can confirm or discard.
-2. **Establish cause and reach.** Trace the cause and check where else it applies so the issue does not describe only one symptom. Load `/pony-debug` when the cause or reach is not clear from direct inspection or reproduction.
+2. **Establish cause and reach.** Trace the cause and check where else it applies so the issue does not describe only one symptom. Load `/debug` when the cause or reach is not clear from direct inspection or reproduction.
 3. **Decide whether to file.** If the remaining work is worth tracking, search the existing issues. If an issue covers it, record its number and stop here. Draft a new issue only for work that still needs one. Record why if you decide to leave a finding unfiled.
 4. **Draft the issue** under the existing conventions in the active profile and the project. Follow [Commits, issues and pull requests](../git-workflow/references/github.md) and the active profile's "Writing attributed to Sean" rule for the issue body. Load `/how-to-write` for long issues (more than 5 prose paragraphs or needing a narrative arc).
 5. **Review the draft before filing.**
@@ -59,7 +59,7 @@ Lock down each suspected issue. Default to direct verification; escalate when on
    - **Voice and craft** — check the draft against `/seans-voice` (or the project's voice) and project issue conventions. When writing in Sean's voice, run `/review-for-seans-voice` only if the issue exceeds the paragraph threshold in that skill; for another project voice, review against the project's rules, references, and review instructions.
 6. **File it.** When the profile or project calls for an issue type and the repository supports types, use `/graphql-bash` to set it.
 
-**Escalate** to a heavier ensemble review when a suspected issue turns out to be a pattern across the codebase or a design problem rather than a single bug — `/pony-code-review` for code, `/pony-software-design` for a design problem.
+**Escalate** to a heavier ensemble review when a suspected issue turns out to be a pattern across the codebase or a design problem rather than a single bug — `/code-review` for code, `/software-design` for a design problem.
 
 If vetting a suspected issue surfaces a question that needs a decision — a design call, an ambiguous tradeoff — the finding stops being a suspected issue. Outside autonomous mode, park the question instead of forcing it into an issue. In autonomous mode, decide an internal question under the active profile's "Internal engineering decisions" rule and log the decision. Ask Sean when that rule or another approval rule says to ask.
 

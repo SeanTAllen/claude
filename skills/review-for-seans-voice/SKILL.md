@@ -8,9 +8,7 @@ disable-model-invocation: false
 
 This review supplements the form's own review. Give reviewers the project instructions that apply to the draft. If a project specifies another voice, review the draft against that project's rules, references, and review instructions instead.
 
-This skill has **no dependency on any ponylang/pony skill** — Sean writes personal
-prose that must load only Sean-world skills. All the ensemble mechanics it needs are
-inlined below; nothing is loaded from `pony-ensemble` / `pony-synthesize`.
+This skill has **no dependency on any ponylang/pony skill**, and it is also self-contained: all the ensemble mechanics it needs are inlined below, and it loads nothing from `ensemble` or `synthesize`.
 
 ## When to run
 
