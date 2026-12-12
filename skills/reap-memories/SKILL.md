@@ -33,12 +33,12 @@ This skill has external side effects — it opens PRs — so it is human-initiat
 
 Route by what the fact is about, and lean on the existing routing conventions rather than reinventing them:
 
-- **A general working habit, preference, or correction of Sean's** → **SeanTAllen/claude**. Propose `profiles/pony/AGENTS.md`, `profiles/antithesis/AGENTS.md`, or a personal skill in `skills/`. If the rule belongs in both profiles, update both instruction files in the same PR.
-- **A Pony language, stdlib, or tooling fact, or a Pony workflow rule** → the right pony skill → **ponylang/llm-skills**. Use the `pony-skills` routing index to pick the skill.
-- **A fact specific to one project** → that project's instruction file (`CLAUDE.md` or `AGENTS.md`). Use `pony-agents-md` for what belongs there versus what doesn't.
+- **A general working habit, preference, correction of Sean's, or engineering/workflow rule** → **SeanTAllen/claude**. Propose `profiles/pony/AGENTS.md`, `profiles/antithesis/AGENTS.md`, or a personal skill in `skills/`. If the rule belongs in both profiles, update both instruction files in the same PR.
+- **A Pony language, stdlib, or tooling fact, or a Pony repository convention** → the right pony skill → **ponylang/llm-skills**. Use the `pony-skills` routing index to pick the skill.
+- **A fact specific to one project** → that project's instruction file (`CLAUDE.md` or `AGENTS.md`). Use `agents-md` for what belongs there versus what doesn't.
 - **Something substantial and standalone** → a new skill in whichever repo owns it.
 
-`pony-agents-md` is language-agnostic and governs the project instruction file decision for any project. `pony-skills` is Pony-specific and only matters for Pony-destined promotions. Both come from ponylang/llm-skills and are installed separately from the personal skills. If the pony index is ever absent, the global-versus-project routing above still works through the language-agnostic `pony-agents-md`.
+`agents-md` and `pony-pbt-patterns` live in `SeanTAllen/claude/skills/` alongside the other personal engineering and workflow skills (`agents-md` governs the project instruction file decision for any project). `pony-skills` comes from `ponylang/llm-skills` (installed separately) and indexes only the Pony skills that remain there. If the pony index is ever absent, the global-versus-project routing above still works through `agents-md`.
 
 ## What reaping does not do
 

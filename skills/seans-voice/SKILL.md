@@ -6,7 +6,7 @@ disable-model-invocation: false
 
 # Sean's Writing Voice
 
-Use these rules for prose attributed to Sean. Follow applicable project style instructions first. If the project specifies a different voice for the piece, use that voice and its reference material throughout drafting and review. When writing in Sean's voice, skip `/pony-prose` and use the traits and anti-patterns below. Verify every claim against its source and check that each link points to what its text describes (see [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent)). Calibrate on his posts for long-form writing only.
+Use these rules for prose attributed to Sean. Follow applicable project style instructions first. If the project specifies a different voice for the piece, use that voice and its reference material throughout drafting and review. When writing in Sean's voice, skip `/prose` and use the traits and anti-patterns below. Verify every claim against its source and check that each link points to what its text describes (see [Mechanical pre-check](../review-for-seans-voice/SKILL.md#mechanical-pre-check-scripted-not-an-agent)). Calibrate on his posts for long-form writing only.
 
 ## Content first
 

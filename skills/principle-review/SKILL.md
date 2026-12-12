@@ -6,7 +6,7 @@ disable-model-invocation: false
 
 # Principle Review Protocol
 
-Before a manual or automated review, read the active profile at `~/.agents/AGENTS.md` and the project instruction file (CLAUDE.md or AGENTS.md). Load `/pony-code-principles`. Read the references it requires for the review and any additional references selected under “Code Design Principles” in the active profile. Resolve the files from the installed skill in the current harness. Do this for plans and pre-PR changes, including work outside Pony repositories.
+Before a manual or automated review, read the active profile at `~/.agents/AGENTS.md` and the project instruction file (CLAUDE.md or AGENTS.md). Load `/code-principles`. Read the references it requires for the review and any additional references selected under “Code Design Principles” in the active profile. Resolve the files from the installed skill in the current harness. Do this for plans and pre-PR changes, including work outside Pony repositories.
 
 ## Manual Mode
 
@@ -22,7 +22,7 @@ Sean says "conduct a principle review" to a Claude with repo access:
 The writer session spawns a fresh-context reviewer subagent:
 1. Spawn a fresh-context subagent using your most capable available model. Do not use an agent type that inherits the writer's conversation history.
 2. The prompt must include:
-   - Instructions for the fresh reviewer to read the active profile, the project instructions, `pony-code-principles/SKILL.md` and all required references before evaluating the work. Include the resolved paths to the skill file and its required references, including those selected by the profile.
+   - Instructions for the fresh reviewer to read the active profile, the project instructions, `code-principles/SKILL.md` and all required references before evaluating the work. Include the resolved paths to the skill file and its required references, including those selected by the profile.
    - The sources to review (branch name, base branch, design doc location — discussion URL or issue URL).
    - For a plan, read the proposed plan and the code it references. Verify assumptions, names and dependencies against the code. Identify any missing steps.
    - For implementation, the writer builds and runs the tests once before starting review and includes the captured build output and test results in the prompt. The reviewer reads all changed files in full, reads the supporting files needed for verification, and evaluates the captured test results — the reviewer does not rebuild or re-run tests itself. After applying all review fixes, the writer re-runs the build and tests once to verify the final state.
@@ -39,4 +39,4 @@ Assume counterfactual testing has already been performed — do not flag it as m
 
 ## Behavioral Guidance During Review Loops
 
-When fixing findings, apply the decision rules in `/pony-code-principles`. Investigate uncertain suggestions. For reviewer disputes, follow step 4 above. Follow the active profile's "Mandatory review checkpoints" for what runs next at the current `Review Level`. When the pre-PR reviews are complete and the final build and tests pass, open the PR and report its URL. Identify any public API choices that still need Sean's approval before merge or release.
+When fixing findings, apply the decision rules in `/code-principles`. Investigate uncertain suggestions. For reviewer disputes, follow step 4 above. Follow the active profile's "Mandatory review checkpoints" for what runs next at the current `Review Level`. When the pre-PR reviews are complete and the final build and tests pass, open the PR and report its URL. Identify any public API choices that still need Sean's approval before merge or release.
