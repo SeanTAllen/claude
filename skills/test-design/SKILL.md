@@ -30,20 +30,28 @@ Load `ensemble` for basic spawning and synthesis mechanics; the personas and out
 
 ### 1. Stage 1 — Planning (2 personas in parallel)
 
-Spawn 2 fresh-context planners in parallel (from `personas/planning/`), using your most capable available model. Pass each planner the task description, paths to the code under test, paths to existing tests, and the path to this skill:
+Spawn 2 fresh-context planners in parallel (from `personas/planning/`), using your most capable available model. Pass each planner the task description, paths to the code under test, paths to existing tests, the path to this skill, and (for Pony projects) paths to `pony-ref` (including `references/tests.md`), plus `pony-pbt-patterns` when property tests apply:
 
 | File | Focus |
 |------|-------|
 | `contract-focused.md` | Outside-in from the public API, types, docstrings, and promises (without anchoring on implementation) |
 | `boundary-and-failure.md` | Inside-out from implementation branches/state transitions plus backward from failure modes and misuse |
 
-Each planner returns a concise inline test list where each proposed test specifies: **Test name**, **Coverage target**, **Input approach** (property-based or example-based with rationale), **Expected assertions**, and **Rationale** (what bug it catches).
+**Stage 1 output format:** Each planner returns a concise inline candidate test list where each proposed test specifies:
+
+- **Test name**
+- **Coverage target** (exact contract promise or implementation branch, boundary, state transition, or failure mode with `file:line`)
+- **Input approach** (property-based or example-based with rationale)
+- **Expected assertions** (specific observable dimension checked)
+- **Rationale** (what concrete bug makes the test fail)
+
+Each planner finishes with **Key decisions**, **Uncertainties**, and **Assumptions**, and self-checks coherence and evidence before returning.
 
 Synthesize both plans into one deduplicated candidate test strategy, noting where inside-out and outside-in tests converge, where failure modes add missing cases, and resolving any scope or property-vs-example disagreements.
 
 ### 2. Stage 2 — Evaluation (2 personas in parallel, single pass)
 
-Spawn 2 fresh-context evaluators in parallel with the candidate test strategy, paths to the code under test, this skill, and (for Pony projects with property tests) `pony-pbt-patterns`:
+Spawn 2 fresh-context evaluators in parallel with the candidate test strategy from Stage 1 synthesis, paths to the code under test, paths to existing tests, the path to this skill, and (for Pony projects) paths to `pony-ref` (including `references/tests.md`), plus `pony-pbt-patterns` when property tests apply:
 
 - **`personas/evaluation/evaluator.md`**: Checks all five axes in one pass:
   1. **Specificity**: Does each test exercise the code written (not the stdlib) at the right integration boundary?
@@ -53,7 +61,17 @@ Spawn 2 fresh-context evaluators in parallel with the candidate test strategy, p
   5. **Portability**: Does any test rely on OS socket buffer hints, application-level mute blocking kernel TCP state, or negative assertions behind timers?
 - **`personas/evaluation/wildcard.md`**: Unconstrained check for weird, cross-cutting, or unstated assumptions the five structured axes miss (include the identity statement of `evaluator.md` in its prompt).
 
-Each evaluator returns concise inline findings categorized as **Adjustment** (apply directly), **Tension** (present options to the human), or **Rejection** (structural flaw — rethink the strategy or escalate to the human; do not run automated multi-round loops).
+**Stage 2 output format:** Each evaluator returns concise inline findings grouped into:
+
+- **Adjustments**: local fixes applied directly to the test strategy, each naming the test, the evaluation axis (for the Test Strategy Evaluator), the issue, and the concrete fix.
+- **Tensions**: tradeoffs requiring human judgment, each stating the conflict and options.
+- **Rejections**: structural flaws, each explaining why the overall approach fails and proposing an alternative direction.
+- **Passes** (Test Strategy Evaluator, `evaluator.md`): a brief summary confirming which axes had no findings.
+- **Signals** (Wildcard Evaluator, `wildcard.md`): unusual or non-obvious observations not yet fully articulated, or a note when nothing outside the structured axes stood out.
+
+Both evaluators self-check coherence and evidence against the actual code before returning.
+
+Act on the evaluation results directly: apply **Adjustments** to the test strategy, present **Tensions** (with options) and any **Signals** to the human, and on a **Rejection** rethink the strategy or escalate the structural flaw and proposed direction to the human (do not run automated multi-round loops).
 
 ## The disciplines
 

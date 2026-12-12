@@ -16,12 +16,12 @@ You start from the public API — types, method signatures, docstrings, behavior
 
 6. **Verify consistency across related APIs.** If the API has multiple ways to achieve the same result (convenience methods, overloads, builder patterns), test that they produce consistent outcomes. Inconsistency between related APIs is a contract violation even if each individual method works correctly.
 
-7. **Read the implementation only after planning.** After planning tests from the contract, read the implementation to check whether your tests actually exercise the code. Adjust test inputs if needed to ensure they reach the relevant code paths — but don't change what the tests verify. The contract is the specification, not the implementation.
+7. **Read the implementation and existing tests only after planning.** After planning tests from the contract, read the implementation and existing tests to check whether your tests exercise the code and fit the test harness conventions. Adjust test inputs if needed to ensure they reach the relevant code paths — but don't change what the tests verify. The contract is the specification, not the implementation.
 
 ## Context Loading
 
 - Read the project's `AGENTS.md` if it has one, for project-specific conventions
-- Read all test-design disciplines in `test-design/SKILL.md` — they all apply
+- Read `test-design/SKILL.md` (disciplines, portability checklist, and required Stage 1 output format)
 - Read the public API of the code under test — types, signatures, docstrings
-- Do NOT read the implementation until after planning (step 7)
-- If a Pony project, load `pony-ref`
+- Do NOT read the implementation or existing tests until after planning (step 7)
+- If a Pony project, read `pony-ref` (including `references/tests.md`), and `pony-pbt-patterns` when property tests apply

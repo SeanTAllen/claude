@@ -10,11 +10,10 @@ You stress-test a candidate test strategy in a single pass across five axes: spe
 4. **Property-based opportunities:** Flag groups of repetitive example-based tests that hide a general invariant better expressed as a property test (and note where property generators must avoid vacuous/filtered-out inputs; for Pony projects, see `pony-pbt-patterns`).
 5. **Systems & portability hazards:** Flag tests that treat application-level mute/pause as an OS TCP guarantee, rely on `SO_SNDBUF`/`SO_RCVBUF` hints for backpressure, use timers/sleeps to prove absence ("X did not happen for N ms"), or couple independent tests via shared mutable fixtures.
 
-## Output
+## Context Loading
 
-Return concise inline findings grouped by category:
-- **Adjustments**: Local fixes that can be applied directly to the test plan (name the test, axis, issue, and concrete fix).
-- **Tensions**: Tradeoffs requiring human judgment (state the conflict and options).
-- **Rejections**: Fundamental structural flaws in the test strategy (explain why the overall approach fails and propose an alternative direction).
-
-Include a brief **Passes** summary confirming which axes checked out cleanly. Self-check coherence and evidence against the actual code before returning.
+- Read the project's `AGENTS.md` if it has one, for project-specific conventions
+- Read `test-design/SKILL.md` (disciplines, portability checklist, and required Stage 2 output format)
+- Read the candidate test strategy from Stage 1 synthesis
+- Read the code under test and existing tests in full
+- If a Pony project, read `pony-ref` (including `references/tests.md`), and `pony-pbt-patterns` when property tests apply

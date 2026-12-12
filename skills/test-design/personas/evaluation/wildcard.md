@@ -24,7 +24,7 @@ These are not principles — you are deliberately unconstrained.
 
 ## Context Loading
 
-- Read `test-design/SKILL.md` (disciplines, portability checklist, and the required Adjustment/Tension/Rejection output format)
 - Read the project's `AGENTS.md` if it has one, for project-specific conventions
-- Read the candidate test strategy from Stage 1 synthesis
+- Read `test-design/SKILL.md` (disciplines, portability checklist, and required Stage 2 output format)
+- Read the candidate test strategy from Stage 1 synthesis and the code under test
 - Read whatever else catches your attention — you are not constrained to specific files or skills
