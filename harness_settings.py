@@ -21,13 +21,12 @@ def plain_path(path):
 
 
 class HarnessSettings(SettingsPublication):
-    def __init__(self, installation, scope, rel, uninstall):
+    def __init__(self, installation, scope, rel):
         self.installation = installation
         self.db = installation.db
         self.scope = scope
         self.path = installation.home / rel
         self.source = installation.repo / scope / rel.name
-        self.uninstall = uninstall
         self.db.execute("CREATE TABLE IF NOT EXISTS harness_settings "
                         "(scope TEXT, name TEXT, value TEXT NOT NULL, PRIMARY KEY(scope, name))")
         self.blocked = self.blocker()
@@ -40,15 +39,10 @@ class HarnessSettings(SettingsPublication):
         entry = installation.view.entry(self.path)
         self.legacy = entry is not None and entry.kind == "link"
         self.shared_inode = entry and entry.kind == "file" and entry.metadata.st_nlink > 1
-        self.skip = uninstall and not (self.legacy or self.owned)
-        if self.skip:
-            return
         self.raw, self.identity = self.read()
-        self.desired = None
-        if not uninstall:
-            relative = self.source.relative_to(installation.repo).as_posix()
-            self.desired = subprocess.check_output(["git", "cat-file", "blob", f"HEAD:{relative}"],
-                                                   cwd=installation.repo)
+        relative = self.source.relative_to(installation.repo).as_posix()
+        self.desired = subprocess.check_output(["git", "cat-file", "blob", f"HEAD:{relative}"],
+                                               cwd=installation.repo)
 
     def legacy_target(self):
         entry = self.installation.view.entry(self.path)
@@ -135,20 +129,12 @@ class HarnessSettings(SettingsPublication):
         print(f"  saved previous settings: {backup}")
 
     def apply(self):
-        if self.blocked or self.skip:
+        if self.blocked:
             print(f"  skip (existing settings path): {self.path}")
             return
         if self.read() != (self.raw, self.identity):
             raise ValueError(f"Settings changed during installation. Retry: {self.path}")
         created = self.owned and self.identity and self.identity == self.owned["created"]
-        if self.uninstall:
-            if self.legacy:
-                self.installation.remove(self.path)
-            elif created and hashlib.sha256(self.raw).hexdigest() == self.owned.get("digest"):
-                self.write("remove", None, None, False)
-            self.save("owned", None)
-            self.save("backup", None)
-            return
         if (self.raw is not None and self.raw != self.desired
                 and (not self.owned or "digest" not in self.owned)):
             self.backup()

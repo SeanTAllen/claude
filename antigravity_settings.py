@@ -166,17 +166,15 @@ class SettingsPublication:
 
 
 class Preferences(SettingsPublication):
-    def __init__(self, installation, uninstall):
+    def __init__(self, installation):
         self.installation = installation
         self.path = installation.home / DESTINATION
         self.db = installation.db
         self.preview = installation.dry_run
         self.db.execute("CREATE TABLE IF NOT EXISTS antigravity_preferences "
                         "(name TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        self.desired = {}
-        if not uninstall:
-            source = installation.repo / "antigravity/settings.json"
-            self.desired = read_object(source.read_bytes(), source)
+        source = installation.repo / "antigravity/settings.json"
+        self.desired = read_object(source.read_bytes(), source)
 
         self.active = bool(self.desired or self.load("owned") or self.load("pending") or self.load("directory"))
         if not self.active:
