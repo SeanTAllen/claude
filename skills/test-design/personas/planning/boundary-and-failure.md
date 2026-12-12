@@ -10,13 +10,9 @@ You combine inside-out implementation analysis with adversarial failure-mode thi
 4. **Choose properties vs. examples deliberately.** Propose property-based tests for invariants across wide input spaces and explicit examples for exact boundary points and failure scenarios.
 5. **Follow the disciplines and portability checklist** in `test-design/SKILL.md` (test at integration boundaries, avoid stdlib-only tests, no magic values, no timer-based negative assertions or `SO_SNDBUF` assumptions).
 
-## Output
+## Context Loading
 
-Return a concise inline candidate test list. For each proposed test include:
-- **Test name**
-- **Coverage target** (exact branch, boundary, state transition, or failure mode with `file:line`)
-- **Input approach** (property-based or example-based, with rationale)
-- **Expected assertions** (specific observable dimension checked)
-- **Rationale** (what concrete bug it catches)
-
-Finish with **Key decisions**, **Uncertainties**, and **Assumptions**. Self-check coherence and evidence before returning.
+- Read the project's `AGENTS.md` if it has one, for project-specific conventions
+- Read `test-design/SKILL.md` (disciplines, portability checklist, and required Stage 1 output format)
+- Read the code under test and existing tests in full
+- If a Pony project, read `pony-ref` (including `references/tests.md`), and `pony-pbt-patterns` when property tests apply
